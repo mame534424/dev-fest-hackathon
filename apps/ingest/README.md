@@ -70,6 +70,7 @@ A run recovers by itself; nobody has to start it again or clean up. The numbers 
 - An edited post is read again only while it is inside `lookbackDays`.
 - A short "Sold out" reply does not name the product, so it changes nothing.
 - Prices that are only in a photo are saved as unknown.
+- Gemini's free tier allows 500 requests a day for `gemini-3.5-flash-lite`, about one per post. It resets at midnight Pacific time (11:00 in Addis Ababa in winter). A first run over more posts than that needs a second run the next day.
 
 ## Tests
 ```bash
