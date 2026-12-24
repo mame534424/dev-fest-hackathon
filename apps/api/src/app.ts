@@ -1,18 +1,58 @@
-import express, { type Express } from "express";
+import cors from "cors";
+import express, { type Express, type RequestHandler } from "express";
+import type { Config } from "./config.ts";
+import type { UserStore } from "./db/userStore.ts";
+import { requireTelegramUser } from "./middleware/requireTelegramUser.ts";
 import { healthRouter } from "./routes/health.ts";
+import { createMeRouter } from "./routes/me.ts";
+
+export interface AppDeps {
+  config: Pick<
+    Config,
+    "BOT_TOKEN" | "DEV_AUTH_BYPASS" | "INIT_DATA_MAX_AGE_SEC" | "WEB_ORIGINS" | "NODE_ENV"
+  >;
+  userStore: UserStore;
+  /** Handles POST /telegram/webhook. Only set when BOT_MODE=webhook. */
+  telegramWebhook?: RequestHandler;
+}
 
 // Builds the Express app without starting a server or touching the database,
 // so tests can use it directly with supertest.
-export function createApp(): Express {
+export function createApp(deps: AppDeps): Express {
+  const { config, userStore, telegramWebhook } = deps;
   const app = express();
   app.disable("x-powered-by");
+
+  app.use(
+    cors({
+      origin: config.WEB_ORIGINS,
+      methods: ["GET", "POST"],
+      allowedHeaders: ["Authorization", "Content-Type"],
+      maxAge: 600,
+    }),
+  );
   app.use(express.json({ limit: "100kb" }));
 
+  const auth = requireTelegramUser({
+    botToken: config.BOT_TOKEN,
+    maxAgeSec: config.INIT_DATA_MAX_AGE_SEC,
+    userStore,
+    devBypass: config.DEV_AUTH_BYPASS,
+  });
+
   app.use(healthRouter);
+  app.use(createMeRouter(auth));
+  if (telegramWebhook) app.post("/telegram/webhook", telegramWebhook);
 
   app.use((_req, res) => {
     res.status(404).json({ error: "not_found" });
   });
+
+  // Last: never leak internals. Log the message only, because errors can carry user input.
+  app.use(((err, _req, res, _next) => {
+    console.error("Unhandled error:", err instanceof Error ? err.message : "unknown error");
+    res.status(500).json({ error: "internal" });
+  }) satisfies express.ErrorRequestHandler);
 
   return app;
 }
