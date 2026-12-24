@@ -55,6 +55,14 @@ describe("identityKey", () => {
     expect(normalizeProduct({ category: "LAPTOP", brand, model: name, specs: {} }).model).toBe(expected);
   });
 
+  it("keeps a series that was given as the brand", () => {
+    const named = (brand: string, name: string | null) => normalizeProduct({ category: "LAPTOP", brand, model: name, specs: {} });
+    expect(named("Alienware", "m16 R1")).toMatchObject({ brand: "Dell", model: "Alienware M16 R1" });
+    expect(named("Alienware", "Alienware m16 R1")).toMatchObject({ brand: "Dell", model: "Alienware M16 R1" });
+    expect(named("ThinkPad", "T480").identityKey).toBe(named("Lenovo", "T480").identityKey);
+    expect(named("Dell", "G15").model).toBe("G15");
+  });
+
   it("treats 1 TB as one size", () => {
     expect(laptop("HP", "x", { storage_gb: 1000 })).toBe(laptop("HP", "x", { storage_gb: 1024 }));
   });

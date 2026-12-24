@@ -45,6 +45,14 @@ function normalizeBrand(brand: string | null, model: string): string | null {
   return b || (BRANDS[first] ? first : null);
 }
 
+/** Brand "Alienware", model "m16 R1": the maker becomes Dell, so the series has to move into the model. */
+function withSeriesFromBrand(brand: string | null, model: string): string {
+  const b = brand ? squash(brand) : "";
+  if (BRANDS[b]) return model;
+  const series = SERIES.map(([pattern]) => pattern.exec(b)?.[0]).find(Boolean);
+  return series && !model.includes(series) ? `${series} ${model}`.trim() : model;
+}
+
 function normalizeLaptopModel(brand: string | null, model: string): string {
   let m = model
     .replace(/\bmac\s+book\b/g, "macbook").replace(/\belite\s+book\b/g, "elitebook").replace(/\bpro\s+book\b/g, "probook")
@@ -121,7 +129,7 @@ function displayModel(model: string): string {
 }
 
 export function normalizeProduct(item: Pick<ExtractedItem, "category" | "brand" | "model" | "specs">): NormalizedProduct {
-  const rawModel = item.model ? squash(item.model) : "";
+  const rawModel = withSeriesFromBrand(item.brand, item.model ? squash(item.model) : "");
   const brand = normalizeBrand(item.brand, rawModel);
   const withoutBrand = brand ? rawModel.replace(new RegExp(String.raw`^(?:${brand}|hewlett packard)\b\s*`), "") : rawModel;
   const specs = { ...item.specs };
