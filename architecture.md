@@ -51,12 +51,13 @@ Model IDs and keys come from environment variables. Keys are comma-separated lis
 
 ```
 apps/web                Next.js
+apps/ingest/            scraping and ingestion (TypeScript); CONTRACT.md, src/sources/
 apps/api/prisma/        schema.prisma, migrations/
 apps/api/src/
   routes/ middleware/ services/
   scrapers/ pipeline/ ai/ prompts/
   db/ schemas/ scripts/
-agent.md  architecture.md  implementation_plan.md  AI_LOG.md
+agent.md  architecture.md  implementation_plan.md  TEAM.md  AI_LOG.md
 ```
 
 Folders are created when the first file needs them.
@@ -67,10 +68,10 @@ A **product** is a model and configuration. A **listing** is one offer of it. A 
 
 | Table | Columns |
 |---|---|
-| raw_posts | id, source, channel, url (unique), text_redacted, posted_at, first_seen_at, status, error |
+| raw_posts | id, source, channel, url (unique), text_redacted, posted_at, first_seen_at, seller_key, status, error |
 | products | id, category, brand, model, specs (jsonb), identity_key (unique), created_at |
 | stores | id, display_name, source, public_url |
-| listings | id, product_id, store_id (nullable), raw_post_id, price_etb (nullable), price_negotiable, condition, location, warranty, availability, posted_at, first_seen_at, last_seen_at, seller_claims (jsonb), embedding vector(768), embedding_model |
+| listings | id, product_id, store_id (nullable), raw_post_id, price_etb (nullable), price_negotiable, condition, location, warranty, availability, posted_at, first_seen_at, last_seen_at, seller_claims (jsonb), seller_key, source_ad_id, price_history (jsonb), embedding vector(768), embedding_model |
 | users | id, telegram_id (unique), language, created_at |
 | conversations | id, user_id, requirements (jsonb), created_at, updated_at |
 | messages | id, conversation_id, role (USER, ASSISTANT), content, cards (jsonb: `[{listing_id, reason}]`), created_at |
@@ -86,17 +87,21 @@ The schema lives in `apps/api/prisma/schema.prisma`; the vector column is read a
 - Availability: ACTIVE (seen in the latest successful collection), UNAVAILABLE, UNKNOWN, SOLD (explicitly stated only).
 - `t.me/s/` only shows recent pages, so not seeing a post is not proof it is gone. In v1 a listing leaves ACTIVE/UNKNOWN only when a post says it is sold; freshness labels handle age.
 - A failed collection changes no availability.
-- A channel is not assumed to be the seller. Do not store private individuals' identities.
+- A channel is not assumed to be a business. Do not store names, phone numbers, profile URLs or raw seller IDs.
+- `seller_key` identifies the same seller across reposts without storing who they are: `telegram:<channel>` for Telegram, `<source>:<salted one-way hash>` (HMAC-SHA256 with `SELLER_KEY_SALT`) for sites with seller profiles such as Jiji. It is never shown to users or returned by any API route.
+- Unique index on `listings (seller_key, product_id, condition)`. Details and SQL: `apps/ingest/CONTRACT.md`.
 - Specs: laptop (cpu, ram_gb, storage_gb, gpu, screen_in); phone (ram_gb, storage_gb, camera_mp, battery_mah); TV (screen_in, resolution, smart).
 
 ## 6. Ingestion
+
+Owned by the ingestion teammate, inside `apps/ingest`. It writes the tables; the API only reads them. See `TEAM.md`.
 
 1. Collect. Each source returns `{source, url, text, postedAt}`. Telegram uses public `t.me/s/<channel>` pages.
 2. Remove phone numbers and personal contacts before storing or sending to a model.
 3. Extract with the LLM into a Zod schema: `is_listing` plus an `items[]` array. Unknown values are null. Non-listings are SKIPPED; a quota or timeout leaves the post PENDING for the next run.
 4. Validate shape (Zod) and plausibility (e.g. laptop 5,000 to 1,500,000 ETB, RAM 2 to 128 GB). Retry once with the error sent back, then mark FAILED.
 5. Normalize the product and resolve the store only with clear evidence.
-6. Dedupe reposts. Keep different prices, conditions and sellers as separate offers.
+6. Dedupe by `seller_key + product + condition`. A repost or a new price from the same seller updates that listing (the old price goes into `price_history`). A different seller or condition is a separate offer, even for the same product.
 7. Embed and save.
 
 One failing source never stops the others.

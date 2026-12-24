@@ -1,6 +1,7 @@
 // Data model: see architecture.md §5.
 // A product is a model and configuration. A listing is one offer of it.
-// A store is an identified business. Private sellers are never stored.
+// A store is an identified business. No seller names, contacts or raw seller IDs are stored.
+// Reposts are deduped with `seller_key`: `telegram:<channel>` or `<source>:<salted one-way hash>`.
 
 generator client {
   provider            = "prisma-client"
@@ -50,7 +51,8 @@ enum MessageRole {
 model RawPost {
   id           Int           @id @default(autoincrement())
   source       String // e.g. "telegram"
-  channel      String? // e.g. Telegram channel username; used for dedupe
+  channel      String? // e.g. Telegram channel username
+  sellerKey    String?       @map("seller_key") // see Listing.sellerKey
   url          String        @unique
   textRedacted String        @map("text_redacted")
   postedAt     DateTime?     @map("posted_at")
@@ -109,6 +111,12 @@ model Listing {
   firstSeenAt     DateTime     @default(now()) @map("first_seen_at")
   lastSeenAt      DateTime     @default(now()) @map("last_seen_at")
   sellerClaims    Json?        @map("seller_claims") // what the seller says, kept apart from facts
+  // Dedupe identity. `telegram:<channel>` for Telegram, `<source>:<salted hash>` for sites with
+  // seller profiles (e.g. jiji). Never shown to users, never returned by any API route.
+  sellerKey       String?      @map("seller_key")
+  sourceAdId      String?      @map("source_ad_id") // the site's own ad ID, when it has one
+  // Earlier prices of this listing: [{"price_etb":45000,"seen_at":"2026-12-20T10:00:00Z"}]
+  priceHistory    Json?        @map("price_history")
   // Read and written with raw SQL (pgvector). Dimension must match EMBEDDING_DIM.
   embedding       Unsupported("vector(768)")?
   embeddingModel  String?      @map("embedding_model")
@@ -120,6 +128,9 @@ model Listing {
   @@index([productId])
   @@index([rawPostId])
   @@index([availability, priceEtb])
+  // One listing per seller + product + condition; a repost or price change updates it.
+  // Rows with a null seller_key never conflict (Postgres treats NULLs as distinct).
+  @@unique([sellerKey, productId, condition])
   @@map("listings")
 }
 

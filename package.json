@@ -3,7 +3,8 @@
   "private": true,
   "workspaces": [
     "apps/api",
-    "apps/web"
+    "apps/web",
+    "apps/ingest"
   ],
   "engines": {
     "node": ">=20.19"
@@ -13,11 +14,13 @@
     "dev:api": "npm run dev -w apps/api",
     "dev:web": "npm run dev -w apps/web",
     "build": "npm run build -w apps/api && npm run build -w apps/web",
-    "test": "npm run test -w apps/api",
-    "typecheck": "npm run typecheck -w apps/api",
+    "test": "npm run test -w apps/api && npm run test -w apps/ingest",
+    "typecheck": "npm run typecheck -w apps/api && npm run typecheck -w apps/ingest",
     "db:generate": "npm run db:generate -w apps/api",
     "db:migrate": "npm run db:migrate -w apps/api",
     "db:status": "npm run db:status -w apps/api",
-    "db:check": "npm run db:check -w apps/api"
+    "db:check": "npm run db:check -w apps/api",
+    "db:seed": "npm run db:seed -w apps/api",
+    "ingest": "npm run start -w apps/ingest"
   }
 }

@@ -49,68 +49,66 @@ The user pastes their own two options and gets a clear decision, with missing fa
 Shops pay for buyer enquiries or clearly labelled featured listings. Ask at least one shop.
 
 # Part 2: Build steps
-
-Finish and test each step before the next. Commit after each.
-
+Finish and test each step before the next. Commit after each. Task-level detail is in `implementation_plan.md`; who does what is in `TEAM.md`.
+Two owners: the **backend and frontend owner** (steps marked B) and the **ingestion teammate** (steps marked I, inside `apps/ingest`). Ingestion and backend meet only in the database.
 ## Step 0: Prepare
 - Choose 2 channels and 1 website; read the website's terms.
 - Create the bot, database, AI key and public repository.
-- Assign one owner per area: data, backend and AI, frontend and pitch.
+- Assign owners (see `TEAM.md`).
 - **Done when:** channel pages open without login and everyone can run the repository.
-
-Detailed tasks, tests and demos for each step: `implementation_plan.md`.
-
-## Step 1: Skeleton and login
-- Set up Next.js, Express and the database tables. Verify Telegram `initData` (with a dev bypass for browser testing). Deploy both.
-- **Done when:** the Mini App opens in Telegram and greets the user by name using a verified reply from the API.
-
-## Step 2: Collect
-- Write one Telegram collector. Save text, link and date, with phone numbers removed.
-- **Done when:** 30 posts are stored and a second run adds no duplicates.
-
-## Step 3: Extract and clean
-- AI turns posts into fields. Validate and merge reposts.
+## Step 1 (B): Repository, schema, health route
+- npm workspaces, Prisma schema, config validation, `GET /health`.
+- **Done when:** `npm run dev` starts, `/health` is ok, tables exist in Supabase.
+## Step 2 (B): Telegram login, bot, deployed skeleton
+- Verify `initData`, `/me`, bot menu button, deploy web and API.
+- **Done when:** the Mini App opens in Telegram and greets the user by name.
+## Step 3 (B): Gemini layer with key rotation
+- `LLMProvider`, `KeyPool`, `llm:ping`.
+- **Done when:** a quota error on one key moves to the next key.
+## Step 4 (I): Collect
+- Telegram collector, contact removal, upsert by url.
+- **Done when:** 30 posts are stored, a second run adds none, no phone numbers in `raw_posts`.
+## Step 5 (I): Extract and validate
+- AI turns posts into fields. Validate, retry once, set statuses.
 - **Done when:** you have checked 20 records by hand and noted the mistakes.
-
-## Step 4: Search
-- Filter by category, price and specs, then rank by similarity.
+## Step 6 (I): Normalize, dedupe, save
+- `identity_key`, `seller_key`, dedupe upsert.
+- **Done when:** running the pipeline twice keeps the listing count, and a new price updates the listing.
+## Step 7 (I): Embeddings
+- Embed every listing at 768 dimensions.
+- **Done when:** `search:debug` returns close matches.
+## Step 8 (B): Search
+- Filter by category, price and specs, then rank by similarity and freshness; `GET /listings`.
 - **Done when:** no result ever exceeds the budget.
-
-## Step 5: Chat
-- A free-form chat where Gemini calls our search tool. It asks a follow-up only when a missing detail would change the results, and explains each pick. Free-tier keys rotate when one hits its quota.
+## Step 9 (B): Chat
+- `/chat` with Gemini function calling and saved requirements.
 - **Done when:** five different test requests give sensible or honest "not found" answers.
-
-## Step 6: Screens
-- Build the chat thread with cards inside messages, a typing indicator, details and a browse tab.
+## Step 10 (B): Screens
+- Chat thread with cards, typing indicator, Browse tab, details.
 - **Done when:** someone outside the team succeeds without help.
-
-## Step 7: History
-- Show each user their past conversations and let them continue one.
+## Step 11 (B): History
+- List and reopen past chats.
 - **Done when:** each user sees only their own history.
-
-## Step 8: Amharic
+## Step 12 (B): Amharic
 - Test Amharic script and Latin-letter Amharic.
 - **Done when:** 20 messages are understood correctly, or failures are listed.
-
-## Step 9: Compare
+## Step 13 (B): Compare
 - Extract both inputs, mark unknowns, give a verdict.
 - **Done when:** it works on adverts the team has not tried before.
-
-## Step 10: Expand
-- Add more sources, then phones and TVs.
+## Step 14 (I, stretch): Expand
+- More sources, phones and TVs, scheduling.
 - **Done when:** the earlier tests still pass.
-
 # Part 3: Timeline
 
 | When | Target |
 |---|---|
-| Thursday 20:00 (checkpoint) | Steps 1 to 4 |
-| Friday 08:00 (checkpoint) | Steps 5 and 6 |
-| Friday 14:00 (checkpoint) | Steps 7 to 9; record a first video |
+| Thursday 20:00 (checkpoint) | Steps 1 to 4, extraction started |
+| Friday 08:00 (checkpoint) | Steps 5 to 10 |
+| Friday 14:00 (checkpoint) | Steps 11 to 13; record a first video |
 | Friday 18:00 | Stop adding features |
 | Friday 20:00 | Submit |
 
-If you fall behind, skip step 10, then history, then the compare screen (keep compare inside the chat). Keep Telegram verification on any route that costs AI calls.
+If you fall behind, skip step 14, then step 11 (history), then the compare screen (keep compare inside the chat). Keep Telegram verification on any route that costs AI calls.
 
 # Part 4: Before submitting
 - [ ] Live Mini App link opens with no setup

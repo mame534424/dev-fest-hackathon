@@ -5,6 +5,7 @@
 A Telegram Mini App that helps people in Ethiopia choose electronics, in English and Amharic. Read `architecture.md` and inspect the existing code before changing anything. Submission: Friday 25 December, 20:00.
 
 ## How to work
+- Stay in your area (`TEAM.md`): the ingestion teammate works only in `apps/ingest`; only the backend owner edits `apps/api/prisma/`.
 
 - Build one step at a time. Verify it before the next.
 - Before a step, explain the plan plainly with a short example and wait for approval.
@@ -39,6 +40,7 @@ Feature freeze: Friday 18:00.
 
 - Public pages only. No logins, private groups or leaked data. Respect site terms and rate limits.
 - Remove phone numbers and personal contacts before storing or sending text to a model.
+- Never store seller names, contacts, profile URLs or raw seller IDs. Dedupe uses `seller_key`, a salted one-way hash (`apps/ingest/CONTRACT.md`).
 - Never invent products, prices, specs, sellers, availability, reviews or sources. Use null or "unknown".
 - Listing facts shown to users come from the database, never from generated text.
 - Keep database facts, seller claims, web research and general AI knowledge labelled apart.

@@ -43,7 +43,7 @@ Buyers in Ethiopia search many Telegram channels by hand to find electronics. We
    - **Product** = model and configuration, with an `identity_key` like `laptop|hp|elitebook 840 g5|i5-8350u|16|256`.
    - **Listing** = one offer of a product. Two channels selling the same model = one product, two listings.
    - **Store** is set only when the channel clearly is a shop (configured list). Otherwise `store_id` is null.
-   - **Dedupe:** same channel + product + price + condition updates `last_seen_at`. Different price or condition creates a new listing.
+   - **Dedupe:** one listing per `seller_key` + product + condition (unique index). `seller_key` is `telegram:<channel>`, or a salted one-way hash of the seller's ID for sites like Jiji. A repost or a new price from the same seller updates that listing (old price kept in `price_history`). A different seller or condition creates a new listing. Full rules and SQL: `apps/ingest/CONTRACT.md`.
 8. **Embed:** build a short text from the clean fields (e.g. "HP EliteBook 840 G5 laptop, Intel i5 8th gen, 16 GB RAM, 256 GB SSD, used"), embed it, store in `listings.embedding` with `embedding_model`. One bad post or source never stops the run.
 
 ## Flow 1: User opens the app via Telegram
@@ -129,6 +129,21 @@ INGEST_DELAY_MS=4000                # stay under free-tier RPM
 - **Tests:** `GET /health` returns 200; config fails on a missing required variable.
 - **Demo:** `npm run dev` starts both apps, `curl /health` ok, tables visible in Supabase.
 
+### Task 1.1: Team split, seller-key dedupe and ingestion folder (done)
+- **Objective:** let two people work separately (backend and frontend, and ingestion), and stop the same seller's reposts from becoming duplicate listings.
+- **What was done:**
+  - **Schema:** new migration `20261224210000_seller_key_dedupe` (the `init` migration is untouched). `raw_posts.seller_key`; `listings.seller_key`, `source_ad_id`, `price_history`; unique index on `listings (seller_key, product_id, condition)`.
+  - **Privacy rule:** no names, contacts, profile URLs or raw seller IDs. `seller_key` is `telegram:<channel>` or `<source>:<salted one-way hash>`, never shown to users.
+  - **`apps/ingest/`** (TypeScript workspace): `README.md`, `CONTRACT.md` (column rules, `identity_key` format, dedupe SQL, embedding rules), `src/contract.ts` (Zod schemas, `Collector` interface), `src/sellerKey.ts`, `src/config.ts`, empty `src/sources/` and `fixtures/`.
+  - **`TEAM.md`:** roles, folder and table ownership, database split, and the git workflow (fetch `main`, merge it locally, resolve conflicts, test, push, merge request).
+  - **`apps/api/src/scripts/seed.ts`** and `npm run db:seed`: fake dev-only listings so search and chat can be built before real data exists. Refuses to run in production.
+  - **Docs:** `architecture.md` §4, §5, §6; `agent.md`; `product_and_steps.md` (build steps now match this plan, marked by owner); `README.md`; `.env.example`; the "Who does what" table below.
+  - **Root `package.json`:** `apps/ingest` added as a workspace; `test` and `typecheck` run both apps.
+- **Tests:** seller-key stability and no raw ID in the key; ingest config validation; extraction and collected-post schemas.
+- **Verified:** `typecheck`, `test` (8 API and 13 ingest tests) and `build` pass. Both migrations apply on Postgres with pgvector, and the dedupe SQL from `CONTRACT.md` behaves as described (repost, price change, older post, other seller, other condition, embedding write).
+- **Not verified:** the new migration has not been applied to Supabase, and `seed.ts` has not run against a database. Run `npm run db:migrate` and `npm run db:check`.
+- **Demo:** `npm run db:migrate`, then `npm run db:seed` fills five laptops; a second run keeps the same count.
+
 ### Task 2: Telegram auth, bot and deployed skeleton (~2h)
 - **Objective:** the Mini App opens in Telegram and the API knows the user.
 - **Guidance:** pure `verifyInitData(raw, botToken, maxAgeSec)`; `requireTelegramUser` middleware upserts user and sets `req.user`; `DEV_AUTH_BYPASS=true` uses a fixed test user and startup refuses it when `NODE_ENV=production`. grammY bot with `/start` and a menu button to the Mini App URL. `GET /me`. Deploy web to Vercel, API to Render.
@@ -141,7 +156,7 @@ INGEST_DELAY_MS=4000                # stay under free-tier RPM
 - **Tests (fake client):** round-robin rotation; 429 pauses key and moves on; `QuotaExhaustedError` when all paused; paused key returns after cooldown (fake timers).
 - **Demo:** `llm:ping` with one invalid and one valid key logs the switch and returns a reply.
 
-### Task 4: Telegram collector and redaction (~2h)
+### Task 4: Telegram collector and redaction (~2h) [Teammate: apps/ingest]
 - **Objective:** real posts stored, contacts removed, no duplicates.
 - **Guidance:** `scrapers/telegram.ts` fetches `t.me/s/<channel>`, parses with Cheerio, pages back with `?before=<id>` up to `MAX_PAGES`. `redact(text)` covers Ethiopian phone formats (`+2519…`, `09…`, `07…`, with spaces/dashes), `@handles`, personal `t.me/` links. Upsert by `url`. try/catch per channel.
 - **Tests:** parser on saved (redacted) HTML fixtures; redaction on phone formats, Amharic text, and prices that look like numbers ("45,000" must survive); re-run inserts 0 rows.
@@ -149,19 +164,19 @@ INGEST_DELAY_MS=4000                # stay under free-tier RPM
 
 > **Checkpoint, Thursday 20:00:** tasks 1 to 4, plus extraction from Task 5 started.
 
-### Task 5: Extraction and validation (~2.5h)
+### Task 5: Extraction and validation (~2.5h) [Teammate: apps/ingest]
 - **Objective:** `pending` posts become validated items or get a clear status.
 - **Guidance:** prompt in `prompts/extract.ts` with the post wrapped as data. Zod schema with `is_listing` and `items[]`, nullable fields, category-specific specs. Plausibility checks as in Flow 0 step 6; "negotiable" = null price plus a flag. Retry once with the Zod error, then `failed` with `error`. Quota leaves `pending`. Throttle with `INGEST_DELAY_MS`.
 - **Tests (fake LLM):** single item, multiple items, not a listing, missing price, hidden instruction, invalid then valid, invalid twice.
 - **Demo:** `npm run extract`; `npm run extract:review` prints 20 records next to source text; check by hand and log mistakes in `AI_LOG.md`.
 
-### Task 6: Normalize, dedupe and save listings (~1.5h)
+### Task 6: Normalize, dedupe and save listings (~1.5h) [Teammate: apps/ingest]
 - **Objective:** clean `products`, `listings`, `stores`.
-- **Guidance:** `identityKey(item)` lowercases, strips spaces, makes model names consistent ("840g5" → "elitebook 840 g5"). Dedupe rule from Flow 0 step 7. `store_id` only from a configured shop-channel list. SOLD only when the post says so. One transaction per post.
-- **Tests:** identity key variants match; repost updates instead of inserting; different price inserts; "sold" post sets SOLD.
+- **Guidance:** `identityKey(item)` lowercases, strips spaces, makes model names consistent ("840g5" → "elitebook 840 g5"). Dedupe rule from Flow 0 step 7 (`apps/ingest/CONTRACT.md`). `store_id` only from a configured shop-channel list. SOLD only when the post says so. One transaction per post.
+- **Tests:** identity key variants match; repost updates instead of inserting; same seller with a new price updates the row and keeps the old price in `price_history`; different seller inserts; an older post never overwrites a newer one; "sold" post sets SOLD.
 - **Demo:** `npm run pipeline` fills `listings`; running twice keeps the count.
 
-### Task 7: Embeddings (~1h)
+### Task 7: Embeddings (~1h) [Teammate: apps/ingest]
 - **Objective:** every listing has a vector.
 - **Guidance:** `buildEmbeddingText(listing)` from normalized fields. Batch-embed via the ingest key pool, write with raw SQL, record `embedding_model`. HNSW index. Failures keep null embedding.
 - **Tests:** embedding text stable, no seller contacts, null specs left out.
@@ -216,6 +231,17 @@ INGEST_DELAY_MS=4000                # stay under free-tier RPM
 - **Objective:** demo-ready submission.
 - **Guidance:** test an unavailable source, all Gemini keys failing (fallback appears), strange input. Scan for secrets. Keep the Render API awake. 2-minute video and one-page description, including the request diagram and an AI_LOG entry.
 - **Demo:** every item on the product_and_steps.md Part 4 checklist ticked.
+
+## Who does what
+| Task | Owner |
+|---|---|
+| 1 Repo and schema, 2 Auth and bot, 3 LLM provider and KeyPool | Backend and frontend owner |
+| 4 Collector and redaction, 5 Extraction, 6 Normalize and dedupe, 7 Embeddings | Ingestion teammate (`apps/ingest`) |
+| 8 Search and `/listings`, 9 `/chat`, 10 Chat UI and Browse, 11 History, 12 Amharic, 13 Compare | Backend and frontend owner |
+| 14 More sources, phones, TVs, scheduling | Ingestion teammate (sources), backend owner (`ENABLE_CRON` wiring if needed) |
+| 15 Hardening and submission | Both |
+
+The two sides meet only in the database. Details, ownership of folders and the git workflow: `TEAM.md`. Until real data arrives, the backend owner develops against `npm run db:seed`.
 
 ## If you fall behind
 Drop in this order: Task 14, then Task 11, then the Compare screen (keep the chat `compare_listings` tool). Never drop auth on `/chat`.
