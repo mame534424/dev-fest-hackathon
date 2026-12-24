@@ -34,7 +34,11 @@ const modelItemSchema = z.strictObject({
 });
 type ModelItem = z.infer<typeof modelItemSchema>;
 const modelResultSchema = z.strictObject({ is_listing: z.boolean(), items: z.array(modelItemSchema).max(40) });
-export const modelJsonSchema = z.toJSONSchema(modelResultSchema);
+// Gemini refuses a schema with length limits on nested lists ("too many states for serving"), so those
+// are left out of what we send. Its answer is still checked against them here.
+export const modelJsonSchema = z.toJSONSchema(modelResultSchema, {
+  override: ({ jsonSchema }) => void delete jsonSchema.maxItems,
+});
 
 const SPECS: Record<Category, (keyof ModelItem)[]> = {
   LAPTOP: ["cpu", "ram_gb", "storage_gb", "gpu", "screen_in"],
@@ -50,8 +54,8 @@ export type ExtractOutcome =
 class InvalidOutputError extends Error {}
 
 /** One retry with the reasons for the rejection, then FAILED. Quota and network errors are thrown to the caller. */
-export async function extractPost(llm: Llm, redactedText: string, categories: Category[]): Promise<ExtractOutcome> {
-  const request = { system: extractSystemPrompt(categories), schema: modelJsonSchema };
+export async function extractPost(llm: Llm, redactedText: string, categories: Category[], temperature = 0): Promise<ExtractOutcome> {
+  const request = { system: extractSystemPrompt(categories), schema: modelJsonSchema, temperature };
   let user = extractUserPrompt(redactedText);
   let problems = "";
   for (let attempt = 1; attempt <= 2; attempt += 1) {

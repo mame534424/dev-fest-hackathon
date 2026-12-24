@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { extractPost } from "./extract.ts";
+import { extractPost, modelJsonSchema } from "./extract.ts";
 import { answer, FakeLlm, notAListing } from "./fakeLlm.ts";
 import { priceIsInText } from "./grounding.ts";
 import { QuotaExhaustedError } from "./llm.ts";
@@ -12,6 +12,13 @@ const run = (text: string, ...answers: (string | object | Error)[]) => {
 };
 const hp = { brand: "HP", model: "EliteBook 840 G5" };
 const hpText = "HP EliteBook 840 G5, i5-8350U, 16GB/256GB, used, 45,000 birr, battery 90%";
+
+it("sends Gemini a schema without list limits, which it refuses, but still checks them", async () => {
+  expect(JSON.stringify(modelJsonSchema)).not.toContain("maxItems");
+  const tooMany = answer({ brand: "HP", model: "840", seller_claims: Array(11).fill("x") });
+  const result = await extractPost(new FakeLlm([tooMany, tooMany]), "HP 840", ["LAPTOP"]);
+  expect(result).toMatchObject({ status: "FAILED", error: expect.stringContaining("seller_claims") });
+});
 
 describe("extractPost", () => {
   it("returns a single item, with missing specs left out", async () => {
