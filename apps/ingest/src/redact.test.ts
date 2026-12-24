@@ -44,7 +44,7 @@ describe("redact: phone numbers", () => {
 });
 
 describe("redact: handles, links and names", () => {
-  it.each(["@some_seller", "https://t.me/some_seller", "t.me/some_seller", "wa.me/123", "tg://resolve?domain=x", "seller@mail.com", "www.shop.example/me"])(
+  it.each(["@some_seller", "@4some_seller", "https://t.me/some_seller", "t.me/some_seller", "wa.me/123", "tg://resolve?domain=x", "seller@mail.com", "www.shop.example/me", "wwww.shop.example"])(
     "removes %s",
     (contact) => expect(redact(`Inbox ${contact}`)).toBe(`Inbox ${REMOVED}`),
   );
@@ -57,6 +57,8 @@ describe("redact: things that must survive", () => {
   it.each([
     "Price 45,000",
     "Price: 45000 birr @45,000",
+    "HP 840 @45k, Dell @52000birr, T480 @40000",
+    "i5 @2.9ghz, DDR5 @5600MHz",
     "1,250,000 ETB",
     "45 000 birr",
     "HP EliteBook 840 G5 i5-8350U 16/256",

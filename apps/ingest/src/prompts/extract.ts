@@ -22,11 +22,11 @@ Otherwise return one item per product offered. Different models, or the same mod
 Use only what the advert says. Anything it does not say is null. Never fill a gap from what you know about the model.
 - brand, model: as sold, for example "HP" and "EliteBook 840 G5". Put no specs, year or screen size in model unless they are part of its name. The brand may be taken from a well-known model name.
 - cpu: short form such as "i5-8350U", "i5 8th gen", "Ryzen 7 5800H", "M1 Pro". Null if only the maker is named.
-- ram_gb, storage_gb: numbers in GB, 1 TB = 1024. With two drives, give the larger one and mention both in seller_claims. "8/256" means 8 GB RAM and 256 GB storage.
+- ram_gb, storage_gb: numbers in GB, 1 TB = 1024. With two drives, give the larger one and mention both in seller_claims. "8/256" means 8 GB RAM and 256 GB storage. If the buyer can choose between sizes and they have no separate prices, return one item with that size null and put the choices in seller_claims.
 - gpu: only a dedicated or named graphics chip. screen_in: inches.
 - price_etb: whole birr for one unit. "45k" and "45 ሺ" are 45000. Null when the price is missing, "ask", "DM", "inbox", or not in birr. Ignore deposits and monthly payments.
 - price_negotiable: true only for "negotiable", "ድርድር", "dirdir" or similar.
-- condition: NEW only for "brand new", "sealed", "new condition", "አዲስ". "New arrival" is not a condition. USED for "used", "slightly used", "ያገለገለ". REFURBISHED for "refurbished", "renewed". Otherwise UNKNOWN.
+- condition: NEW only for "brand new", "sealed", "new condition", "አዲስ". "New arrival" is not a condition. USED for "used", "slightly used", "ያገለገለ". REFURBISHED for "refurbished", "renewed". Otherwise UNKNOWN. Ignore a shop's footer about what it sells in general.
 - sold: true only if the advert itself says the item is sold ("SOLD", "ተሽጧል", "ተሸጠ").
 - location: the area or address given for the shop. warranty: as written.
 - seller_claims: short quotes of other claims, such as "battery 90%" or "like new". Never names, phone numbers or usernames.`;

@@ -52,7 +52,8 @@ Every command can be run again safely.
 If Gemini's quota runs out, posts stay `PENDING` and the next run continues.
 
 ## Known limits
-- A post edited after it was collected (for example to "SOLD") is not read again, because the contract says an existing `url` adds nothing. A new "sold" post does mark the listing.
+- A post edited after it was collected (for example to "SOLD") is not read again, because the contract says an existing `url` adds nothing. Some shops do edit posts this way (abyssiniashop). A new "sold" post does mark the listing.
+- A short "Sold out" reply does not name the product, so it changes nothing.
 - Prices that are only in a photo are saved as unknown.
 
 ## Tests

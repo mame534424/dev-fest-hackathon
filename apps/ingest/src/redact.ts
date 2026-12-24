@@ -10,9 +10,9 @@ const PATTERNS: RegExp[] = [
   // Emails, then links. Every link goes: shops link to profiles, groups and chat apps.
   /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g,
   /\b(?:https?|tg):\/\/\S+/gi,
-  /(?<![\w.])(?:www\.\S+|(?:t|telegram|wa|m|fb|instagram|facebook|tiktok|whatsapp)\.(?:me|dog|com)\/\S*)/gi,
-  // @handles start with a letter, so "@45,000" stays.
-  /@[a-z]\w{2,}/gi,
+  /(?<![\w.])(?:w{2,4}\.\S+|(?:t|telegram|wa|m|fb|instagram|facebook|tiktok|whatsapp)\.(?:me|dog|com)\/\S*)/gi,
+  // Any @word with a letter in it, also one starting with a digit. "@45,000", "@45k" and "@45000birr" are prices, "@5600MHz" a speed.
+  /@(?!\d+(?:k|br|birr|etb|[mg]?hz)?\b)\w{3,}/gi,
   // Ethiopian numbers with a country code: +251 9..., 00251 9..., 251-011...
   new RegExp(String.raw`(?<![\d.,])(?:(?:\+|00)${SEP})?251${SEP}0?${SEP}[1-9](?:${SEP}\d){8}(?!\d)`, "g"),
   // Any other international number written with a plus.
