@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { categorySchema, conditionSchema, type ExtractedItem, extractedItemSchema, PLAUSIBLE } from "./contract.ts";
-import { digitsAreInText, priceIsInText, saysNew, saysUsed, sizeIsInText } from "./grounding.ts";
+import { digitsAreInText, priceIsInText, saysNew, saysUsed, sizeIsInText, wordsAreInText } from "./grounding.ts";
 import type { Llm } from "./llm.ts";
 import { correctionPrompt, extractSystemPrompt, extractUserPrompt } from "./prompts/extract.ts";
 import { redact } from "./redact.ts";
@@ -134,7 +134,7 @@ function toExtractedItem(item: ModelItem, source: string): ExtractedItem {
     condition: statedCondition(item.condition, source),
     priceEtb: item.price_etb,
     priceNegotiable: item.price_negotiable,
-    location: item.location ? redact(item.location) : null,
+    location: item.location && wordsAreInText(item.location, source) ? redact(item.location) : null,
     warranty: item.warranty ? redact(item.warranty) : null,
     sold: item.sold,
     sellerClaims: claims.length > 0 ? claims : null,

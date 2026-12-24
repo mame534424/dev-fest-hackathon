@@ -33,6 +33,14 @@ export function digitsAreInText(value: string, text: string): boolean {
   return (value.match(/\d+/g) ?? []).every((run) => runs.has(run));
 }
 
+/** True when most words of `value` are in the text. The model sometimes garbles Amharic letters. */
+export function wordsAreInText(value: string, text: string): boolean {
+  const split = (s: string): string[] => s.toLowerCase().match(/[\p{L}\p{M}\d]+/gu) ?? [];
+  const known = new Set(split(text));
+  const words = split(value);
+  return words.length > 0 && words.filter((w) => known.has(w)).length / words.length >= 0.7;
+}
+
 export function saysSold(text: string): boolean {
   return /\bsold\b|ተሽጧል|ተሸጧል|ተሸጠ/iu.test(text);
 }
