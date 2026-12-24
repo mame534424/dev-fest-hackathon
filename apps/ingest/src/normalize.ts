@@ -51,11 +51,14 @@ function normalizeLaptopModel(brand: string | null, model: string): string {
     .replace(/\bthink\s+pad\b/g, "thinkpad").replace(/\bidea\s+pad\b/g, "ideapad").replace(/\bvivo\s+book\b/g, "vivobook")
     .replace(/\bzen\s+book\b/g, "zenbook").replace(/\bpavillion\b/g, "pavilion").replace(/\blatitud\b/g, "latitude")
     .replace(/\b(elitebook|probook|zbook|latitude|inspiron|vostro|thinkpad|ideapad|vivobook|zenbook|precision)(?=\d)/g, "$1 ")
-    .replace(words("notebook|laptop|pc|touch ?screen|touch"), " ")
+    .replace(/(?<!\bsurface )\blaptop\b/g, " ") // Surface Laptop 4 and Surface Pro 4 are different machines
+    .replace(words("notebook|pc|touch ?screen|touch"), " ")
     .replace(/\b\d{2}(?:\.\d)?\s*-?\s*(?:inch(?:es)?|in)\b/g, " ")
     .replace(/\b(\d{3,4})\s*-?\s*g\s*(\d{1,2})\b/g, "$1 g$2") // 840g5, 840-G5
     .replace(/\bgen(?:eration)?\s*(\d{1,2})\b/g, "gen $1").replace(/\b(\d{1,2})(?:st|nd|rd|th)\s+gen(?:eration)?\b/g, "gen $1")
     .replace(/\s+/g, " ").trim();
+  // "TUF F15 Gaming" is advertising; "Pavilion Gaming" and "IdeaPad Gaming" are lines of their own.
+  if (!/\b(?:pavilion|ideapad)\b/.test(m)) m = m.replace(/\s+gaming$/, "");
   if (brand === "hp") {
     if (/^(8[2-7]\d|10[34]0) g\d+/.test(m)) m = `elitebook ${m}`;
     else if (/^(4[2-7]\d|6[4-5]\d) g\d+/.test(m)) m = `probook ${m}`;
@@ -91,7 +94,7 @@ export function normalizeCpu(cpu: string): string {
     .replace(/[@].*$/, "").replace(/\b\d+(?:\.\d+)?\s*ghz\b/g, " ").replace(/\s+/g, " ").trim();
   const intel = c.match(/\bi\s?([3579])\s*-?\s*(\d{4,5}[a-z]{0,2}\d?)\b/);
   if (intel) return `i${intel[1]}-${intel[2]}`;
-  const gen = c.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s*-?\s*gen/) ?? c.match(/\bgen(?:eration)?\s*(\d{1,2})\b/);
+  const gen = c.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s*-?\s*gen/) ?? c.match(/\bgen(?:eration)?\s*(\d{1,2})\b/) ?? c.match(/\b(\d{1,2})(?:st|nd|rd|th)\b/);
   const family = c.match(/\bi\s?([3579])\b/);
   if (family) return gen ? `i${family[1]} gen ${gen[1]}` : `i${family[1]}`;
   const ryzen = c.match(/\bryzen\s*(\d)\s*-?\s*(?:pro\s*)?(\d{3,4}[a-z]{0,2})?\b/);

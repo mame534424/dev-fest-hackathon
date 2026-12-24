@@ -28,7 +28,7 @@ Use only what the advert says. Anything it does not say is null. Never fill a ga
 - price_negotiable: true only for "negotiable", "ድርድር", "dirdir" or similar.
 - condition: NEW only for "brand new", "sealed", "new condition", "አዲስ". "New arrival" is not a condition. USED for "used", "slightly used", "ያገለገለ". REFURBISHED for "refurbished", "renewed". Otherwise UNKNOWN. Ignore a shop's footer about what it sells in general.
 - sold: true only if the advert itself says the item is sold ("SOLD", "ተሽጧል", "ተሸጠ").
-- location: the area or address given for the shop. warranty: as written.
+- location: a place or address given for the shop, such as "Megenagna" or "Bole, 2nd floor". Never the shop's name: "Available at 4W COMPUTERS" gives null. warranty: as written.
 - seller_claims: short quotes of other claims, such as "battery 90%" or "like new". Never names, phone numbers or usernames.`;
 }
 

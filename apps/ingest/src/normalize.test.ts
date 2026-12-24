@@ -37,6 +37,24 @@ describe("identityKey", () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
+  it("keeps Laptop in the name of a Surface Laptop, and drops it elsewhere", () => {
+    const model = (brand: string, name: string) => normalizeProduct({ category: "LAPTOP", brand, model: name, specs: {} }).model;
+    expect(model("Microsoft", "Surface Laptop 4")).toBe("Surface Laptop 4");
+    expect(model("Microsoft", "Surface Laptop Go")).toBe("Surface Laptop Go");
+    expect(model("Microsoft", "Surface Laptop Studio")).toBe("Surface Laptop Studio");
+    expect(model("Microsoft", "Surface Pro 4 Laptop")).toBe("Surface Pro 4");
+    expect(model("Dell", "Latitude 7490 Laptop")).toBe("Latitude 7490");
+    expect(laptop("Microsoft", "Surface Laptop 4")).not.toBe(laptop("Microsoft", "Surface Pro 4"));
+  });
+
+  it.each([
+    ["Acer", "Predator PTX17 Gaming", "Predator PTX17"], ["Asus", "TUF F15 Gaming Laptop", "TUF F15"], ["HP", "Victus Gaming", "Victus"],
+    ["HP", "Pavilion Gaming 15", "Pavilion Gaming 15"], ["HP", "Pavilion Gaming Laptop", "Pavilion Gaming"], ["HP", "Pavilion 15 Gaming", "Pavilion 15 Gaming"],
+    ["Lenovo", "IdeaPad Gaming 3", "IdeaPad Gaming 3"],
+  ])("Gaming at the end of %s %s", (brand, name, expected) => {
+    expect(normalizeProduct({ category: "LAPTOP", brand, model: name, specs: {} }).model).toBe(expected);
+  });
+
   it("treats 1 TB as one size", () => {
     expect(laptop("HP", "x", { storage_gb: 1000 })).toBe(laptop("HP", "x", { storage_gb: 1024 }));
   });
@@ -56,6 +74,7 @@ describe("normalizeCpu", () => {
   it.each([
     ["Intel® Core™ i5-8350U", "i5-8350u"], ["i5 8350u @ 1.7GHz", "i5-8350u"], ["Intel(R) Core(TM) i7-1145G7", "i7-1145g7"],
     ["core i5 8th generation", "i5 gen 8"], ["i7-8th gen", "i7 gen 8"], ["Core™i5-6th Gen", "i5 gen 6"], ["Core i7", "i7"],
+    ["i5 11th", "i5 gen 11"], ["i5 12th", "i5 gen 12"], ["i5 11th gen", "i5 gen 11"], ["i5-1135G7", "i5-1135g7"], ["11th i5-1135G7", "i5-1135g7"],
     ["AMD Ryzen 7 5800H", "ryzen 7 5800h"], ["Core Ultra 7 155H", "ultra 7 155h"], ["Ultra 9 - 185H", "ultra 9 185h"],
     ["M1Pro", "m1 pro"], ["i9-14980HX", "i9-14980hx"], ["Celeron N4020", "celeron n4020"],
   ])("%s", (raw, expected) => expect(normalizeCpu(raw)).toBe(expected));
