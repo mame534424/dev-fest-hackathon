@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { categorySchema, conditionSchema, type ExtractedItem, extractedItemSchema, PLAUSIBLE } from "./contract.ts";
-import { digitsAreInText, priceIsInText, saysNew, sizeIsInText } from "./grounding.ts";
+import { digitsAreInText, priceIsInText, saysNew, saysUsed, sizeIsInText, wordsAreInText } from "./grounding.ts";
 import type { Llm } from "./llm.ts";
 import { batchSystemPrompt, batchUserPrompt, correctionPrompt, extractSystemPrompt, extractUserPrompt } from "./prompts/extract.ts";
 import { redact } from "./redact.ts";
@@ -156,6 +156,13 @@ function findProblems(item: ModelItem, source: string): string[] {
   return problems;
 }
 
+/** "Excellent condition" says neither new nor used, so the model's guess is not kept. */
+function statedCondition(condition: ModelItem["condition"], source: string): ModelItem["condition"] {
+  if (condition === "NEW" && !saysNew(source)) return "UNKNOWN";
+  if (condition === "USED" && !saysUsed(source)) return "UNKNOWN";
+  return condition;
+}
+
 /** The item with every spec the advert doesn't state set to unknown. */
 function onlyStatedSpecs(item: ModelItem, source: string): ModelItem {
   return {
@@ -182,10 +189,10 @@ function toExtractedItem(item: ModelItem, source: string): ExtractedItem {
     brand: item.brand || null,
     model: item.model || null,
     specs: Object.fromEntries(SPECS[item.category].map((k) => [k, checked[k]]).filter(([, v]) => v !== null && v !== "")),
-    condition: item.condition === "NEW" && !saysNew(source) ? "UNKNOWN" : item.condition,
+    condition: statedCondition(item.condition, source),
     priceEtb: item.price_etb,
     priceNegotiable: item.price_negotiable,
-    location: item.location ? redact(item.location) : null,
+    location: item.location && wordsAreInText(item.location, source) ? redact(item.location) : null,
     warranty: item.warranty ? redact(item.warranty) : null,
     sold: item.sold,
     sellerClaims: claims.length > 0 ? claims : null,

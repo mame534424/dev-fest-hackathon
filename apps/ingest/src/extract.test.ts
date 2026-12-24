@@ -82,6 +82,21 @@ describe("extractPost", () => {
     expect((await result as { items: { specs: object }[] }).items[0]!.specs).toEqual({ storage_gb: 1024 });
   });
 
+  it("drops a location that is not the one in the post", async () => {
+    const post = "HP EliteBook 840 G5 አድራሻ ቦሌ 📍 መድሀኒያለም ሞርኒንግ እስታር ህንፃ 1ኛ ፎቅ FF-12B ቁጥር";
+    const location = async (value: string) => run(post, answer({ ...hp, location: value })).result;
+    expect(await location("ቦሌ መድሀኒያለም ሞርኒንግ እስታር ህንፃ 1ኛ ፎቅ")).toMatchObject({ items: [{ location: "ቦሌ መድሀኒያለም ሞርኒንግ እስታር ህንፃ 1ኛ ፎቅ" }] });
+    expect(await location("ሐሄ መሰሃሄሀሕ መረንሕሥ እሰተሕ ሕንህ 1ኛ ፀቀ FF-12B ቀጥሥ")).toMatchObject({ items: [{ location: null }] });
+  });
+
+  it("USED needs the word in the post", async () => {
+    const condition = async (text: string) => run(text, answer({ ...hp, condition: "USED" })).result;
+    expect(await condition("HP EliteBook 840 G5 Excellent Condition 100% battery")).toMatchObject({ items: [{ condition: "UNKNOWN" }] });
+    for (const word of ["slightly used", "Used", "second hand", "ያገለገለ"]) {
+      expect(await condition(`HP EliteBook 840 G5 ${word}`)).toMatchObject({ items: [{ condition: "USED" }] });
+    }
+  });
+
   it('"new arrival" alone does not make an item NEW', async () => {
     expect(await run("New arrival HP EliteBook 840 G5", answer({ ...hp, condition: "NEW" })).result).toMatchObject({ items: [{ condition: "UNKNOWN" }] });
     expect(await run("Brand new HP EliteBook 840 G5", answer({ ...hp, condition: "NEW" })).result).toMatchObject({ items: [{ condition: "NEW" }] });
