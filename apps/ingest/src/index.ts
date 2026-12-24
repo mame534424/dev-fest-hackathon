@@ -3,4 +3,4 @@
 import { loadConfig } from "./config.ts";
 
 const config = loadConfig();
-console.log(`ingest ready (delay ${config.INGEST_DELAY_MS} ms, max pages ${config.MAX_PAGES}). Nothing to run yet.`);
+console.log(`ingest ready (delay ${config.INGEST_DELAY_MS} ms). Nothing to run yet.`);

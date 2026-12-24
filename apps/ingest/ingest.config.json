@@ -1,0 +1,9 @@
+{
+  "scrapeEveryHours": 6,
+  "lookbackDays": 30,
+  "maxPagesPerChannel": 50,
+  "categories": ["LAPTOP"],
+  "telegram": {
+    "channels": [{ "username": "Dagicomputers", "storeName": null }]
+  }
+}

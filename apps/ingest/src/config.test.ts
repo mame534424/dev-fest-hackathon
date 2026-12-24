@@ -10,7 +10,6 @@ describe("loadConfig", () => {
   it("accepts a valid environment and applies defaults", () => {
     const config = loadConfig(valid);
     expect(config.INGEST_DELAY_MS).toBe(4000);
-    expect(config.MAX_PAGES).toBe(5);
   });
 
   it("fails when SELLER_KEY_SALT is missing or short", () => {

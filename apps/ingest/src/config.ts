@@ -10,7 +10,6 @@ const envSchema = z.object({
   // Secret salt for seller keys. Changing it changes every key, so set it once and keep it.
   SELLER_KEY_SALT: z.string().min(16, "must be at least 16 characters"),
   INGEST_DELAY_MS: z.coerce.number().int().min(0).default(4000),
-  MAX_PAGES: z.coerce.number().int().min(1).default(5),
 });
 
 export type IngestConfig = z.infer<typeof envSchema>;
