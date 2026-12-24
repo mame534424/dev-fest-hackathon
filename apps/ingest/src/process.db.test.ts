@@ -1,0 +1,120 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { type Db, utc } from "./db.ts";
+import { answer, FakeLlm, notAListing } from "./fakeLlm.ts";
+import { LlmSetupError, QuotaExhaustedError, TransientLlmError } from "./llm.ts";
+import { processPending } from "./process.ts";
+import { createTestDb, testDatabaseUrl } from "./testDb.ts";
+
+const g5 = { brand: "HP", model: "EliteBook 840 G5", cpu: "i5-8350U", ram_gb: 16, storage_gb: 256, condition: "USED" };
+const text = (price: string) => `HP EliteBook 840 G5 i5-8350U 16/256 used ${price}`;
+
+describe.skipIf(!testDatabaseUrl)("processPending with a real database", () => {
+  let db: Db;
+  let drop: () => Promise<void>;
+  beforeAll(async () => ({ db, drop } = await createTestDb()));
+  afterAll(() => drop());
+  beforeEach(() => db.query("TRUNCATE raw_posts, products, stores, listings RESTART IDENTITY CASCADE"));
+
+  let nextId = 0;
+  async function addPost(postText: string, day: number, channel = "shop_a") {
+    nextId += 1;
+    await db.query(
+      `INSERT INTO raw_posts (source, channel, seller_key, url, text_redacted, posted_at) VALUES ('telegram', $1, $2, $3, $4, $5)`,
+      [channel, `telegram:${channel}`, `https://t.me/${channel}/${nextId}`, postText, utc(new Date(Date.UTC(2026, 11, day)))],
+    );
+  }
+  const waits: number[] = [];
+  const process = (llm: FakeLlm, stores = new Map<string, string>()) =>
+    processPending(db, llm, { categories: ["LAPTOP"], stores, delayMs: 1, cooldownMs: 99, sleep: async (ms) => void waits.push(ms), log: () => {} });
+  const listings = async () => (await db.query("SELECT l.*, p.identity_key FROM listings l JOIN products p ON p.id = l.product_id ORDER BY l.id")).rows;
+  const statuses = async () => (await db.query("SELECT status, error FROM raw_posts ORDER BY id")).rows;
+
+  it("saves product and listing, and a second run changes nothing", async () => {
+    await addPost(text("45,000"), 20);
+    expect(await process(new FakeLlm([answer({ ...g5, price_etb: 45000, seller_claims: ["like new"] })]))).toMatchObject({ extracted: 1, inserted: 1 });
+    expect(await process(new FakeLlm())).toMatchObject({ extracted: 0, inserted: 0, updated: 0 });
+    const rows = await listings();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      identity_key: "laptop|hp|elitebook 840 g5|i5-8350u|16|256", price_etb: 45000, condition: "USED", availability: "ACTIVE",
+      seller_key: "telegram:shop_a", store_id: null, seller_claims: ["like new"], price_history: null, posted_at: new Date(Date.UTC(2026, 11, 20)),
+    });
+    expect(await statuses()).toEqual([{ status: "EXTRACTED", error: null }]);
+  });
+
+  it("a repost with a new price updates the row and keeps the old price", async () => {
+    await addPost(text("45,000"), 20);
+    await addPost(text("43,000"), 22);
+    await process(new FakeLlm([answer({ ...g5, price_etb: 45000 }), answer({ ...g5, model: "840 G5", price_etb: 43000 })]));
+    const rows = await listings();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].price_etb).toBe(43000);
+    expect(rows[0].price_history).toEqual([{ price_etb: 45000, seen_at: expect.any(String) }]);
+  });
+
+  it("an older post never overwrites a newer one", async () => {
+    await addPost(text("43,000"), 22);
+    await process(new FakeLlm([answer({ ...g5, price_etb: 43000 })]));
+    await addPost(text("50,000"), 10);
+    expect(await process(new FakeLlm([answer({ ...g5, price_etb: 50000 })]))).toMatchObject({ extracted: 1, inserted: 0, updated: 0 });
+    expect(await listings()).toMatchObject([{ price_etb: 43000, price_history: null }]);
+  });
+
+  it("another seller or condition is a new listing of the same product", async () => {
+    await addPost(text("45,000"), 20);
+    await addPost(text("46,000"), 20, "shop_b");
+    await addPost(`brand new ${text("60,000")}`, 21);
+    await process(new FakeLlm([answer({ ...g5, price_etb: 45000 }), answer({ ...g5, price_etb: 46000 }), answer({ ...g5, condition: "NEW", price_etb: 60000 })]));
+    const rows = await listings();
+    expect(rows).toHaveLength(3);
+    expect(new Set(rows.map((r) => r.product_id)).size).toBe(1);
+  });
+
+  it("a sold post marks the listing SOLD", async () => {
+    await addPost(text("45,000"), 20);
+    await addPost(`SOLD ${text("45,000")}`, 21);
+    await process(new FakeLlm([answer({ ...g5, price_etb: 45000 }), answer({ ...g5, price_etb: 45000, sold: true })]));
+    expect(await listings()).toMatchObject([{ availability: "SOLD", price_history: null }]);
+  });
+
+  it("the same offer twice in one post is not a price change", async () => {
+    await addPost(`${text("45,000")}, touch 48,000`, 20);
+    await process(new FakeLlm([answer({ ...g5, price_etb: 45000 }, { ...g5, price_etb: 48000 })]));
+    expect(await listings()).toMatchObject([{ price_etb: 45000, price_history: null }]);
+  });
+
+  it("creates a store only for configured channels", async () => {
+    await addPost(text("45,000"), 20, "Shop_B");
+    await process(new FakeLlm([answer(g5)]), new Map([["shop_b", "Shop B"]]));
+    expect((await db.query("SELECT display_name, public_url FROM stores")).rows).toEqual([{ display_name: "Shop B", public_url: "https://t.me/Shop_B" }]);
+    expect((await listings())[0].store_id).not.toBeNull();
+  });
+
+  it("marks skipped and failed posts, and one failure does not stop the next", async () => {
+    await addPost("Merry Christmas", 1);
+    await addPost(text("ask"), 2);
+    await addPost(text("45,000"), 3);
+    await process(new FakeLlm([notAListing, "junk", "junk", answer({ ...g5, price_etb: 45000 })]));
+    expect(await statuses()).toEqual([
+      { status: "SKIPPED", error: null }, { status: "FAILED", error: "not valid JSON" }, { status: "EXTRACTED", error: null },
+    ]);
+  });
+
+  it("waits out a short limit, and stops with posts still pending when the quota is gone", async () => {
+    await addPost(text("45,000"), 1);
+    await addPost(text("45,000"), 2);
+    waits.length = 0;
+    const quota = () => new QuotaExhaustedError("limit");
+    const result = await process(new FakeLlm([quota(), answer(g5), quota(), quota(), quota()]));
+    expect(result).toMatchObject({ extracted: 1, stillPending: 1 });
+    expect(waits.filter((w) => w === 99)).toHaveLength(3);
+    expect((await statuses())[1]).toEqual({ status: "PENDING", error: null });
+  });
+
+  it("a timeout leaves only that post pending; a wrong setup stops the run", async () => {
+    await addPost(text("45,000"), 1);
+    await addPost(text("45,000"), 2);
+    expect(await process(new FakeLlm([new TransientLlmError("timeout"), answer(g5)]))).toMatchObject({ extracted: 1, stillPending: 1 });
+    await expect(process(new FakeLlm([new LlmSetupError("no such model")]))).rejects.toThrow(LlmSetupError);
+  });
+});
