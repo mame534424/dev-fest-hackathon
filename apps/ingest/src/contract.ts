@@ -20,8 +20,12 @@ export type CollectedPost = z.infer<typeof collectedPostSchema>;
 
 // Hard limits; wider than any real listing but they catch obvious extraction mistakes.
 export const PLAUSIBLE = {
-  laptopPriceEtb: { min: 5_000, max: 1_500_000 },
-  ramGb: { min: 2, max: 128 },
+  priceEtb: {
+    LAPTOP: { min: 5_000, max: 1_500_000 },
+    PHONE: { min: 500, max: 600_000 },
+    TV: { min: 3_000, max: 2_000_000 },
+  },
+  ramGb: { LAPTOP: { min: 2, max: 128 }, PHONE: { min: 0.5, max: 32 } },
 } as const;
 
 /** One item extracted from a post. Unknown values are null, never guessed. */
@@ -36,6 +40,7 @@ export const extractedItemSchema = z.object({
   location: z.string().nullable(),
   warranty: z.string().nullable(),
   sold: z.boolean(), // true only if the post itself says sold
+  sellerClaims: z.array(z.string()).nullable().default(null), // "battery 90%"; kept apart from facts
 });
 export type ExtractedItem = z.infer<typeof extractedItemSchema>;
 

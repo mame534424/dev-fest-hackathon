@@ -1,0 +1,38 @@
+// Checks that numbers from the model are really in the advert. This is what stops an invented price.
+
+/** Every plain number in the text. "1,920" gives 1920 as well as 1 and 920. */
+function numbersIn(text: string): Set<number> {
+  const found = new Set<number>();
+  for (const [n] of text.matchAll(/\d+(?:\.\d+)?/g)) found.add(Number(n));
+  for (const [n] of text.matchAll(/\d+/g)) found.add(Number(n));
+  for (const [n] of text.matchAll(/\d{1,3}(?:[,.' ’]\d{3})+(?!\d)/g)) found.add(Number(n.replace(/\D/g, "")));
+  return found;
+}
+
+export function priceIsInText(price: number, text: string): boolean {
+  const numbers = numbersIn(text);
+  if (numbers.has(price)) return true;
+  // "45k", "45.5 K", "45 ሺ", "45 shi", "45-48k"
+  for (const m of text.matchAll(/(\d+(?:\.\d+)?)(?:\s*[-–/]\s*(\d+(?:\.\d+)?))?\s*(?:k\b|ሺ|shi\b|thousand)/giu)) {
+    if ([m[1], m[2]].some((n) => n !== undefined && Math.round(Number(n) * 1000) === price)) return true;
+  }
+  for (const m of text.matchAll(/(\d+(?:\.\d+)?)\s*(?:m\b|million|ሚሊዮን)/giu)) {
+    if (Math.round(Number(m[1]) * 1_000_000) === price) return true;
+  }
+  return false;
+}
+
+export function sizeIsInText(gb: number, text: string): boolean {
+  const numbers = numbersIn(text);
+  return numbers.has(gb) || numbers.has(gb / 1024) || numbers.has(gb / 1000);
+}
+
+/** True when every number inside `value` ("EliteBook 840 G5") also appears in the text. */
+export function digitsAreInText(value: string, text: string): boolean {
+  const runs = new Set(text.match(/\d+/g) ?? []);
+  return (value.match(/\d+/g) ?? []).every((run) => runs.has(run));
+}
+
+export function saysNew(text: string): boolean {
+  return /\bnew\b|\bsealed\b|አዲስ|\baddis\b|\badis\b/iu.test(text.replace(/new\s+arrivals?/giu, ""));
+}
