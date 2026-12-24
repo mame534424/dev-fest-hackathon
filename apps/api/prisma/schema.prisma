@@ -1,0 +1,182 @@
+// Data model: see architecture.md §5.
+// A product is a model and configuration. A listing is one offer of it.
+// A store is an identified business. Private sellers are never stored.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "ts"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Category {
+  LAPTOP
+  PHONE
+  TV
+}
+
+enum Condition {
+  NEW
+  USED
+  REFURBISHED
+  UNKNOWN
+}
+
+// SOLD only when a post explicitly says so. A failed collection changes nothing.
+enum Availability {
+  ACTIVE
+  UNAVAILABLE
+  UNKNOWN
+  SOLD
+}
+
+enum RawPostStatus {
+  PENDING   // not processed yet, or the model hit a quota/timeout
+  EXTRACTED // turned into one or more listings
+  SKIPPED   // valid result, but not an electronics listing
+  FAILED    // invalid model output twice; see `error`
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+}
+
+// A collected post, with phone numbers and personal contacts already removed.
+model RawPost {
+  id           Int           @id @default(autoincrement())
+  source       String // e.g. "telegram"
+  channel      String? // e.g. Telegram channel username; used for dedupe
+  url          String        @unique
+  textRedacted String        @map("text_redacted")
+  postedAt     DateTime?     @map("posted_at")
+  firstSeenAt  DateTime      @default(now()) @map("first_seen_at")
+  status       RawPostStatus @default(PENDING)
+  error        String?
+
+  listings Listing[]
+
+  @@index([status])
+  @@map("raw_posts")
+}
+
+model Product {
+  id          Int      @id @default(autoincrement())
+  category    Category
+  brand       String?
+  model       String?
+  // laptop: cpu, ram_gb, storage_gb, gpu, screen_in
+  // phone:  ram_gb, storage_gb, camera_mp, battery_mah
+  // tv:     screen_in, resolution, smart
+  specs       Json     @default("{}")
+  identityKey String   @unique @map("identity_key")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  listings Listing[]
+
+  @@index([category])
+  @@map("products")
+}
+
+model Store {
+  id          Int     @id @default(autoincrement())
+  displayName String  @map("display_name")
+  source      String
+  publicUrl   String? @map("public_url")
+
+  listings Listing[]
+
+  @@unique([source, publicUrl])
+  @@map("stores")
+}
+
+model Listing {
+  id              Int          @id @default(autoincrement())
+  productId       Int          @map("product_id")
+  storeId         Int?         @map("store_id")
+  rawPostId       Int          @map("raw_post_id")
+  priceEtb        Int?         @map("price_etb") // null = not stated; never matches a budget search
+  priceNegotiable Boolean      @default(false) @map("price_negotiable")
+  condition       Condition    @default(UNKNOWN)
+  location        String?
+  warranty        String?
+  availability    Availability @default(UNKNOWN)
+  postedAt        DateTime?    @map("posted_at")
+  firstSeenAt     DateTime     @default(now()) @map("first_seen_at")
+  lastSeenAt      DateTime     @default(now()) @map("last_seen_at")
+  sellerClaims    Json?        @map("seller_claims") // what the seller says, kept apart from facts
+  // Read and written with raw SQL (pgvector). Dimension must match EMBEDDING_DIM.
+  embedding       Unsupported("vector(768)")?
+  embeddingModel  String?      @map("embedding_model")
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  store   Store?  @relation(fields: [storeId], references: [id], onDelete: SetNull)
+  rawPost RawPost @relation(fields: [rawPostId], references: [id], onDelete: Restrict)
+
+  @@index([productId])
+  @@index([rawPostId])
+  @@index([availability, priceEtb])
+  @@map("listings")
+}
+
+model User {
+  id         Int      @id @default(autoincrement())
+  telegramId BigInt   @unique @map("telegram_id")
+  language   String?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  conversations Conversation[]
+
+  @@map("users")
+}
+
+model Conversation {
+  id           Int      @id @default(autoincrement())
+  userId       Int      @map("user_id")
+  // Latest filters the assistant searched with, e.g.
+  // {"category":"laptop","budget_max":90000,"use_cases":["programming"],"language":"en"}
+  requirements Json     @default("{}")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages Message[]
+  searches Search[]
+
+  @@index([userId, updatedAt])
+  @@map("conversations")
+}
+
+model Message {
+  id             Int         @id @default(autoincrement())
+  conversationId Int         @map("conversation_id")
+  role           MessageRole
+  content        String
+  // Cards shown with an assistant reply: [{"listing_id": 12, "reason": "..."}].
+  // Card facts are always re-read from listings, never stored here.
+  cards          Json?
+  createdAt      DateTime    @default(now()) @map("created_at")
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+  @@map("messages")
+}
+
+model Search {
+  id               Int      @id @default(autoincrement())
+  conversationId   Int      @map("conversation_id")
+  query            String?
+  filters          Json     @default("{}")
+  resultListingIds Int[]    @map("result_listing_ids")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId])
+  @@map("searches")
+}

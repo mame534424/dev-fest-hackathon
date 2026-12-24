@@ -32,30 +32,34 @@ flowchart LR
 | Database | Supabase Postgres, pgvector, Prisma (raw SQL for vectors) |
 | Collection | Cheerio; Playwright only for JavaScript pages |
 | Bot | grammY |
-| LLM | Gemini API first, behind an `LLMProvider` interface |
+| LLM | Gemini API (`@google/genai`, native function calling) behind an `LLMProvider` interface; free-tier keys rotated by a `KeyPool` |
 | Embeddings | Separate multilingual model, configurable |
 | Scheduling | Manual `npm run collect`, then node-cron every 6 hours |
 | Hosting | Vercel (web), Render or Railway (API, awake during judging) |
 
 ```ts
 interface LLMProvider {
-  generateText(input: GenerateInput): Promise<GenerateOutput>;
-  generateStructured<T>(input: StructuredInput): Promise<T>;
+  generateStructured<T>(input: StructuredInput): Promise<T>; // extraction (JSON, no tools)
+  chatWithTools(input: ChatInput): Promise<ChatOutput>;     // conversation (function calling)
+  embed(texts: string[]): Promise<number[][]>;
 }
 ```
 
-Model IDs and keys come from environment variables. Add a second provider (Groq or OpenRouter) only after the full journey works.
+Model IDs and keys come from environment variables. Keys are comma-separated lists (`GEMINI_CHAT_KEYS`, `GEMINI_INGEST_KEYS`). On a 429 or quota error the `KeyPool` pauses that key for `GEMINI_KEY_COOLDOWN_MS` and moves to the next; when all are paused the app falls back to browse. Chat and ingestion use separate keys so a scrape cannot use up the chat quota. Add a second provider (Groq or OpenRouter) only after the full journey works.
 
 ## 4. Layout
 
 ```
 apps/web                Next.js
+apps/api/prisma/        schema.prisma, migrations/
 apps/api/src/
   routes/ middleware/ services/
   scrapers/ pipeline/ ai/ prompts/
-  db/ schemas/
-agent.md  architecture.md  AI_LOG.md
+  db/ schemas/ scripts/
+agent.md  architecture.md  implementation_plan.md  AI_LOG.md
 ```
+
+Folders are created when the first file needs them.
 
 ## 5. Data model
 
@@ -63,17 +67,24 @@ A **product** is a model and configuration. A **listing** is one offer of it. A 
 
 | Table | Columns |
 |---|---|
-| raw_posts | id, source, url (unique), text_redacted, posted_at, first_seen_at, status, error |
-| products | id, category, brand, model, specs (jsonb), identity_key |
+| raw_posts | id, source, channel, url (unique), text_redacted, posted_at, first_seen_at, status, error |
+| products | id, category, brand, model, specs (jsonb), identity_key (unique), created_at |
 | stores | id, display_name, source, public_url |
-| listings | id, product_id, store_id (nullable), raw_post_id, price_etb, condition, location, warranty, availability, posted_at, first_seen_at, last_seen_at, seller_claims (jsonb), embedding, embedding_model |
-| users | id, telegram_id (unique), language |
-| conversations | id, user_id, requirements (jsonb), updated_at |
-| messages | id, conversation_id, role, content, created_at |
-| searches | id, conversation_id, query, filters, result_listing_ids |
+| listings | id, product_id, store_id (nullable), raw_post_id, price_etb (nullable), price_negotiable, condition, location, warranty, availability, posted_at, first_seen_at, last_seen_at, seller_claims (jsonb), embedding vector(768), embedding_model |
+| users | id, telegram_id (unique), language, created_at |
+| conversations | id, user_id, requirements (jsonb), created_at, updated_at |
+| messages | id, conversation_id, role (USER, ASSISTANT), content, cards (jsonb: `[{listing_id, reason}]`), created_at |
+| searches | id, conversation_id, query, filters, result_listing_ids, created_at |
 
+The schema lives in `apps/api/prisma/schema.prisma`; the vector column is read and written with raw SQL.
+
+- raw_posts status: PENDING (not processed, or the model hit a quota or timeout), EXTRACTED, SKIPPED (not a listing), FAILED (invalid output twice).
+- One post can produce several listings (one per item in the post).
+- A null `price_etb` never matches a budget search. "Negotiable" is a null price with `price_negotiable = true`.
+- `messages.cards` stores only listing IDs and reasons; card facts are always re-read from `listings`.
 - Condition: NEW, USED, REFURBISHED, UNKNOWN.
 - Availability: ACTIVE (seen in the latest successful collection), UNAVAILABLE, UNKNOWN, SOLD (explicitly stated only).
+- `t.me/s/` only shows recent pages, so not seeing a post is not proof it is gone. In v1 a listing leaves ACTIVE/UNKNOWN only when a post says it is sold; freshness labels handle age.
 - A failed collection changes no availability.
 - A channel is not assumed to be the seller. Do not store private individuals' identities.
 - Specs: laptop (cpu, ram_gb, storage_gb, gpu, screen_in); phone (ram_gb, storage_gb, camera_mp, battery_mah); TV (screen_in, resolution, smart).
@@ -82,8 +93,8 @@ A **product** is a model and configuration. A **listing** is one offer of it. A 
 
 1. Collect. Each source returns `{source, url, text, postedAt}`. Telegram uses public `t.me/s/<channel>` pages.
 2. Remove phone numbers and personal contacts before storing or sending to a model.
-3. Extract with the LLM into a Zod schema. Unknown values are null.
-4. Validate, then retry once or mark failed.
+3. Extract with the LLM into a Zod schema: `is_listing` plus an `items[]` array. Unknown values are null. Non-listings are SKIPPED; a quota or timeout leaves the post PENDING for the next run.
+4. Validate shape (Zod) and plausibility (e.g. laptop 5,000 to 1,500,000 ETB, RAM 2 to 128 GB). Retry once with the error sent back, then mark FAILED.
 5. Normalize the product and resolve the store only with clear evidence.
 6. Dedupe reposts. Keep different prices, conditions and sellers as separate offers.
 7. Embed and save.
@@ -92,23 +103,35 @@ One failing source never stops the others.
 
 ## 7. Conversation
 
-One controlled workflow, no agent framework. Intents: search, buying question, comparison, research, follow-up, other.
+A free-form chat. Gemini drives the conversation with native function calling; there is no agent framework and no fixed question limit. Our code enforces the guardrails. Full turn diagram: `implementation_plan.md`, Flow 2.
 
-State example:
+Tools given to the model:
+
+| Tool | What the server does |
+|---|---|
+| `search_listings(filters, query)` | Zod-checks the arguments, runs the search service (SQL filters, then vector rank), returns IDs and facts |
+| `get_listing(id)` | Returns one listing's facts |
+| `present_listings({picks:[{listing_id, reason}]})` | Up to five picks to show as cards |
+| `compare_listings(ids)` (Task 13) | Side-by-side facts for two or three listings |
+
+Saved requirements example (`conversations.requirements`, the latest filters used):
 
 ```json
 {"category":"laptop","budget_max":90000,"use_cases":["programming","design"],
- "condition":["new","used"],"hard_constraints":["budget_max"],"language":"en"}
+ "condition":["new","used"],"language":"en"}
 ```
 
-1. Update state from the message.
-2. If something essential is missing, ask one question at a time, at most two.
-3. Search. SQL filters first (category, price, specs, condition, ACTIVE).
-4. Rank by vector similarity and freshness. Similarity never overrides a filter.
-5. Explain up to five. Price, date, specs and link are rendered from the database.
-6. If nothing matches, say why and ask before relaxing a constraint.
+Each `POST /chat` turn:
 
-Buying questions ("Is 8 GB enough for coding?") use model knowledge, labelled as general advice.
+1. Verify Telegram `initData`, rate-limit, load the last ~20 messages.
+2. Gemini answers directly (general advice, labelled), asks one clarifying question (only when a missing detail such as category or budget would change the results a lot; "just show me" means search with stated assumptions), or calls tools. At most 3 tool calls per turn.
+3. Search: SQL filters first (category, price, specs, condition, availability). Rank by vector similarity and freshness. Similarity never overrides a filter.
+4. The server drops any pick whose ID was not returned by this turn's searches. Price, date, specs and link are rendered from the database.
+5. If nothing matches, the model says why and asks before widening. The search tool has no "relax" option, so only a new user message can loosen a constraint.
+6. Save the messages (with card IDs and reasons), the filters used and a `searches` row.
+7. On LLM failure or quota: retry once, then reply with a fallback and suggest browsing.
+
+Buying questions ("Is 8 GB enough for coding?") use model knowledge, labelled as general advice. Replies are not streamed; the UI shows a typing indicator.
 
 Freshness labels (our assumption): 0-7 days recent, 8-30 confirm price, over 30 possibly outdated, no date unknown.
 
@@ -124,15 +147,17 @@ For model-specific questions, use search grounding. Show source links and label 
 
 | Method | Path | Auth |
 |---|---|---|
+| GET | /health | No |
+| GET | /me | Yes |
 | GET | /listings | No |
-| POST | /ask | Yes |
+| POST | /chat | Yes |
 | POST | /compare | Yes |
-| GET | /history | Yes |
+| GET | /history, /history/:id | Yes |
 | POST | /web-research (stretch) | Yes |
 
 ## 11. Authentication and security
 
-Verify Telegram `initData`: secret = HMAC_SHA256(key="WebAppData", BOT_TOKEN); compare HMAC_SHA256(secret, sorted `key=value` lines without `hash`) with `hash`; reject old `auth_date`. Never trust a user ID from the frontend. Validate input, rate-limit AI routes, keep secrets out of the repo and logs.
+Verify Telegram `initData`: secret = HMAC_SHA256(key="WebAppData", BOT_TOKEN); compare HMAC_SHA256(secret, sorted `key=value` lines without `hash`) with `hash`; reject old `auth_date`. Never trust a user ID from the frontend. Auth is built in the skeleton step. `DEV_AUTH_BYPASS=true` uses a fixed test user for browser testing and the API refuses to start with it when `NODE_ENV=production`. Validate input, rate-limit AI routes, keep secrets out of the repo and logs.
 
 ## 12. Screens
 
@@ -143,15 +168,17 @@ Home (ask box, browse, filters), results, product details, compare, history. Mob
 | Failure | Behaviour |
 |---|---|
 | Source down | Use stored data |
-| LLM timeout or quota | Retry once, then offer browse and filters |
+| LLM timeout or quota | Rotate to the next key; retry once, then offer browse and filters |
 | Invalid JSON | Retry once, then mark failed |
 | Embedding failure | SQL search only |
 | Research failure | Say it could not be retrieved |
 
 ## 14. Phases
 
-**Must have:** one collector, extraction, search, ask with follow-up, result cards, deploy.
-**Should have:** authentication and history, Amharic testing, compare, more sources and categories.
+Task-by-task detail: `implementation_plan.md`.
+
+**Must have:** authentication, one collector, extraction, search, chat with follow-up, result cards, deploy.
+**Should have:** history, Amharic testing, compare, more sources and categories.
 **Stretch:** web research, product details research, second LLM provider, scheduling.
 
 ## 15. Cost and business

@@ -58,9 +58,11 @@ Finish and test each step before the next. Commit after each.
 - Assign one owner per area: data, backend and AI, frontend and pitch.
 - **Done when:** channel pages open without login and everyone can run the repository.
 
-## Step 1: Skeleton
-- Set up Next.js, Express and the database tables. Deploy both.
-- **Done when:** the Mini App opens in Telegram and gets a reply from the API.
+Detailed tasks, tests and demos for each step: `implementation_plan.md`.
+
+## Step 1: Skeleton and login
+- Set up Next.js, Express and the database tables. Verify Telegram `initData` (with a dev bypass for browser testing). Deploy both.
+- **Done when:** the Mini App opens in Telegram and greets the user by name using a verified reply from the API.
 
 ## Step 2: Collect
 - Write one Telegram collector. Save text, link and date, with phone numbers removed.
@@ -74,16 +76,16 @@ Finish and test each step before the next. Commit after each.
 - Filter by category, price and specs, then rank by similarity.
 - **Done when:** no result ever exceeds the budget.
 
-## Step 5: Ask
-- Add follow-up questions, saved requirements and explanations.
+## Step 5: Chat
+- A free-form chat where Gemini calls our search tool. It asks a follow-up only when a missing detail would change the results, and explains each pick. Free-tier keys rotate when one hits its quota.
 - **Done when:** five different test requests give sensible or honest "not found" answers.
 
 ## Step 6: Screens
-- Build home, results and details.
+- Build the chat thread with cards inside messages, a typing indicator, details and a browse tab.
 - **Done when:** someone outside the team succeeds without help.
 
-## Step 7: Login and history
-- Verify Telegram `initData` and save searches.
+## Step 7: History
+- Show each user their past conversations and let them continue one.
 - **Done when:** each user sees only their own history.
 
 ## Step 8: Amharic
@@ -108,7 +110,7 @@ Finish and test each step before the next. Commit after each.
 | Friday 18:00 | Stop adding features |
 | Friday 20:00 | Submit |
 
-If you fall behind, skip history and step 10 before anything else. Keep Telegram verification on any route that costs AI calls.
+If you fall behind, skip step 10, then history, then the compare screen (keep compare inside the chat). Keep Telegram verification on any route that costs AI calls.
 
 # Part 4: Before submitting
 - [ ] Live Mini App link opens with no setup

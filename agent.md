@@ -15,18 +15,24 @@ A Telegram Mini App that helps people in Ethiopia choose electronics, in English
 
 ## Build order
 
-1. Repository, database schema, deployed skeleton
-2. One Telegram collector, 30 posts
-3. Contact removal, extraction, validation, dedupe (laptops)
-4. Search: SQL filters, then embeddings
-5. LLM interface (Gemini), `/ask`, conversation state
-6. Mini App: ask box, cards, browse, source links
-7. Telegram authentication and history
-8. Amharic testing
-9. Compare
-10. More sources, phones, TVs
+Task-by-task detail, tests and demos: `implementation_plan.md`.
 
-Stretch, only if 1-10 work: web research, second LLM provider, 6-hour scheduling.
+1. Repository, database schema, health route
+2. Telegram `initData` authentication, bot, deployed skeleton
+3. LLM interface (Gemini) with key rotation (`KeyPool`)
+4. One Telegram collector with contact removal, 30 posts
+5. Extraction and validation (laptops)
+6. Normalize, dedupe, save listings
+7. Embeddings
+8. Search service: SQL filters, then vector rank; `GET /listings`
+9. `/chat`: Gemini function calling, conversation saved per user
+10. Mini App: chat thread with cards, typing indicator, browse tab, source links
+11. History
+12. Amharic testing
+13. Compare
+14. More sources, phones, TVs, 6-hour scheduling
+
+Stretch, only if 1-13 work: item 14, web research, second LLM provider.
 Feature freeze: Friday 18:00.
 
 ## Rules that must not be broken
@@ -45,6 +51,8 @@ Feature freeze: Friday 18:00.
 
 - Strict TypeScript. Zod for all input and model output.
 - Thin routes, logic in services, prompts in `prompts/`.
+- The model chooses tools; the server enforces every rule (filters in SQL, card IDs checked against search results, at most 3 tool calls per turn).
+- Every environment variable is declared in `apps/api/src/config.ts` and `.env.example`.
 - One collector per source, one adapter per model provider.
 - Use migrations, and transactions for related writes.
 - One bad post or source never stops a run.

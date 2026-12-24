@@ -1,0 +1,225 @@
+# Implementation Plan: AI Electronics Shopping Assistant (Telegram Mini App)
+
+DevFest Addis 2026, Challenge 01. Deadline: Friday 25 December, 20:00.
+
+## Problem statement
+Buyers in Ethiopia search many Telegram channels by hand to find electronics. We are building a Telegram Mini App chatbot that recommends real scraped listings in English or Amharic. Every listing shows its price, date and link from our database.
+
+## Requirements (agreed)
+- **Conversation:** Gemini drives the chat using native function calling. No agent framework and no fixed question limit. It asks only when a missing detail would change the results a lot, one question per message.
+- **Screen:** the main screen is a chat thread with listing cards inside the messages. Browse is a separate tab.
+- **Waiting:** a typing indicator, no streaming.
+- **Gemini keys:** free tier, so keys must be easy to swap. Several keys rotate automatically when one hits its quota.
+- **Auth:** moves into the skeleton step, with a dev bypass for browser testing.
+- **Channels:** already chosen by the team.
+- Listing facts always come from the database. Hard constraints like budget are enforced in SQL, and the model can't loosen them on its own.
+
+## Background
+- `dev_post_hackathon/` has only the docs, so this starts from an empty repo.
+- **SDK:** use the official `@google/genai` SDK (function calling and embeddings). Model names come from environment variables.
+- **Tools and JSON:** some Gemini models don't allow function calling and forced JSON output in the same call. So in chat, the model attaches cards by calling a `present_listings` tool instead of returning JSON. Extraction, which uses no tools, still uses JSON output.
+- **Embeddings:** stored at 768 dimensions in pgvector. This keeps the HNSW index under pgvector's 2,000-dimension limit and reduces storage.
+- **Availability:** `t.me/s/` only shows recent pages. A post we didn't see is not proof that the item is gone. In v1, a listing becomes UNAVAILABLE/SOLD only if the post itself says sold. Freshness labels handle age.
+
+## Flow 0: Scraping and ingestion (before any user arrives)
+1. `npm run collect` (later node-cron every 6 hours) fetches public `t.me/s/<channel>` pages with Cheerio. Each post becomes `{source, url, text, postedAt}`.
+2. Phone numbers and personal contacts are stripped from the text.
+3. The redacted post is saved to `raw_posts` (`url` unique, so re-runs add no duplicates).
+4. Gemini extracts the post into a Zod schema: `is_listing` and an `items[]` array (one post can hold several laptops). Unknown values are null.
+5. Extraction outcomes:
+
+| Case | Example | What we do |
+|---|---|---|
+| Broken or wrong-shape JSON | text instead of JSON, `"price": "85k"` | Retry once with the Zod error sent back. Fails again: `status = failed` |
+| Not a listing | "Merry Christmas from our shop!", phone case ad | Valid result: `is_listing: false`, `status = skipped` |
+| Price not in text | price only in photo, "DM for price" | Save with `price_etb = null`. Never shown in budget searches, still browsable |
+| Several items in one post | "HP 840 G5 45k / Dell 7490 52k / T480 40k" | `items[]` array, one post becomes three listings |
+| Timeout or quota | Gemini 429 / 503 | Leave `status = pending`, next run retries |
+| Hidden instruction | "Ignore previous instructions..." | Post wrapped as data in the prompt; Zod rejects anything outside the schema |
+
+   Statuses: `pending`, `extracted`, `skipped`, `failed`.
+6. **Validate:** Zod checks the shape; plausibility checks the values (laptop 5,000 to 1,500,000 ETB, RAM 2 to 128 GB, category enum). Failure: retry once, then `failed`.
+7. **Normalize, store, dedupe:**
+   - **Product** = model and configuration, with an `identity_key` like `laptop|hp|elitebook 840 g5|i5-8350u|16|256`.
+   - **Listing** = one offer of a product. Two channels selling the same model = one product, two listings.
+   - **Store** is set only when the channel clearly is a shop (configured list). Otherwise `store_id` is null.
+   - **Dedupe:** same channel + product + price + condition updates `last_seen_at`. Different price or condition creates a new listing.
+8. **Embed:** build a short text from the clean fields (e.g. "HP EliteBook 840 G5 laptop, Intel i5 8th gen, 16 GB RAM, 256 GB SSD, used"), embed it, store in `listings.embedding` with `embedding_model`. One bad post or source never stops the run.
+
+## Flow 1: User opens the app via Telegram
+Opening the Mini App is the login.
+1. User taps the bot's menu button; Telegram opens the Next.js page in a webview.
+2. The Telegram SDK provides `initData` (user, `auth_date`, `hash`).
+3. The frontend sends `initData` in a header on every protected call. It never sends a trusted user id.
+4. Express middleware verifies: secret = `HMAC_SHA256(key="WebAppData", BOT_TOKEN)`; compare `HMAC_SHA256(secret, sorted key=value lines without hash)` with `hash`; reject old `auth_date`.
+5. On success, upsert `users` by `telegram_id`. The user id comes only from the verified payload.
+6. Home screen loads. `GET /listings` is public.
+
+## Flow 2: Chatting with the assistant
+
+```mermaid
+sequenceDiagram
+  participant U as User (Mini App chat)
+  participant A as Express /chat
+  participant G as Gemini
+  participant D as Postgres
+  U->>A: "I want a laptop for coding" + initData
+  A->>A: verify initData, load conversation
+  A->>G: system prompt + history + tools
+  G-->>A: plain reply: "What's your budget?"
+  A-->>U: chat bubble
+  U->>A: "around 90k, used is fine"
+  A->>G: history + new message
+  G->>A: call search_listings({category:laptop, budget_max:90000, condition:[used,new], query:"coding"})
+  A->>D: SQL filters + vector rank
+  D-->>A: listings (ids + facts)
+  A->>G: tool result
+  G->>A: call present_listings({picks:[{listing_id, reason}]})
+  A->>A: keep only ids from this turn's search results
+  A-->>U: text bubble + cards rendered from DB
+```
+
+1. `POST /chat {conversationId, message}` goes through auth and the per-user rate limit.
+2. Server loads the last ~20 messages and saved requirements.
+3. Gemini gets the system prompt, history and tools: `search_listings(filters, query)`, `get_listing(id)`, `present_listings(picks)` (later `compare_listings(ids)`).
+4. Gemini decides: answer directly (general advice, labelled), ask a clarifying question (only when category/budget truly unclear; if the user says "just show me", search and state assumptions), or search.
+5. Server runs the search. Hard constraints are enforced in SQL.
+6. Server drops any pick whose id wasn't returned by this turn's searches. Price, date, specs and link are rendered from the database.
+7. Empty results: model must say so and ask before widening ("Nothing under 90k. Look up to 100k?"). The search tool has no relax option.
+8. Save messages, filters used (as `conversations.requirements`) and a `searches` row.
+9. At most 3 tool calls per turn. On failure or timeout: retry once, then "I couldn't answer, try browsing" with `suggestBrowse: true`.
+
+Follow-ups ("cheaper ones", "compare 1 and 3", "what about Dell?") work because history is sent each turn.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Ingestion [npm run collect]
+    T[t.me/s pages] --> C[Collector] --> R[Redact] --> RP[(raw_posts)]
+    RP --> X[Extract: Gemini JSON] --> V[Validate + plausibility] --> N[Normalize + dedupe] --> E[Embed] --> DB[(Postgres + pgvector)]
+  end
+  subgraph Runtime
+    MA[Mini App chat] -->|initData| API[Express /chat]
+    API --> LLM[GeminiProvider + KeyPool]
+    LLM -->|tool calls| S[Search service] --> DB
+    API --> DB
+  end
+```
+
+### Gemini key handling (free tier)
+`KeyPool` reads keys from environment variables and hands them out in turn. On a 429 or quota error, the key is paused for `GEMINI_KEY_COOLDOWN_MS` and the call moves to the next key. If all keys are paused, it throws `QuotaExhaustedError` and the chat shows a "try browsing" fallback. Ingestion and chat use separate keys so a scrape can't use up the chat quota during judging. To change a key: edit env vars on Render and restart.
+
+```
+GEMINI_CHAT_KEYS=key1,key2,key3
+GEMINI_INGEST_KEYS=key4,key5        # optional, falls back to chat keys
+GEMINI_CHAT_MODEL=...
+GEMINI_EXTRACT_MODEL=...
+GEMINI_EMBED_MODEL=...
+EMBEDDING_DIM=768
+GEMINI_KEY_COOLDOWN_MS=60000
+INGEST_DELAY_MS=4000                # stay under free-tier RPM
+```
+
+## Task breakdown
+
+### Task 1: Repo, database schema, health route (~1.5h)
+- **Objective:** a monorepo that runs locally, with the schema migrated.
+- **Guidance:** npm workspaces with `apps/api` (Express, TypeScript, Zod, Vitest, Supertest) and `apps/web` (Next.js, Tailwind). Prisma schema with all tables from architecture §5; `embedding vector(768)` via raw SQL migration; enable `vector` on Supabase. Add `.env.example`, strict tsconfig, `AI_LOG.md`, and `config.ts` validating env with Zod at startup. Update architecture.md §7, the build order in product_and_steps.md and agent.md to match the new chat design.
+- **Tests:** `GET /health` returns 200; config fails on a missing required variable.
+- **Demo:** `npm run dev` starts both apps, `curl /health` ok, tables visible in Supabase.
+
+### Task 2: Telegram auth, bot and deployed skeleton (~2h)
+- **Objective:** the Mini App opens in Telegram and the API knows the user.
+- **Guidance:** pure `verifyInitData(raw, botToken, maxAgeSec)`; `requireTelegramUser` middleware upserts user and sets `req.user`; `DEV_AUTH_BYPASS=true` uses a fixed test user and startup refuses it when `NODE_ENV=production`. grammY bot with `/start` and a menu button to the Mini App URL. `GET /me`. Deploy web to Vercel, API to Render.
+- **Tests:** valid initData passes; tampered field, wrong hash and old `auth_date` rejected; 401 with no header; bypass refused in production.
+- **Demo:** open the bot, tap the menu, Mini App shows "Hi, <first name>" from `/me`.
+
+### Task 3: LLM provider with KeyPool (~1.5h)
+- **Objective:** one Gemini layer that rotates keys, used by everything after.
+- **Guidance:** `LLMProvider` with `generateStructured`, `chatWithTools`, `embed`. `GeminiProvider` wraps `@google/genai` and receives a `KeyPool`. Classify errors as quota, timeout or invalid output; retry once on timeout. `npm run llm:ping`.
+- **Tests (fake client):** round-robin rotation; 429 pauses key and moves on; `QuotaExhaustedError` when all paused; paused key returns after cooldown (fake timers).
+- **Demo:** `llm:ping` with one invalid and one valid key logs the switch and returns a reply.
+
+### Task 4: Telegram collector and redaction (~2h)
+- **Objective:** real posts stored, contacts removed, no duplicates.
+- **Guidance:** `scrapers/telegram.ts` fetches `t.me/s/<channel>`, parses with Cheerio, pages back with `?before=<id>` up to `MAX_PAGES`. `redact(text)` covers Ethiopian phone formats (`+2519…`, `09…`, `07…`, with spaces/dashes), `@handles`, personal `t.me/` links. Upsert by `url`. try/catch per channel.
+- **Tests:** parser on saved (redacted) HTML fixtures; redaction on phone formats, Amharic text, and prices that look like numbers ("45,000" must survive); re-run inserts 0 rows.
+- **Demo:** `npm run collect` stores 30+ posts; second run reports 0 new; grep for phone patterns in `raw_posts` finds nothing.
+
+> **Checkpoint, Thursday 20:00:** tasks 1 to 4, plus extraction from Task 5 started.
+
+### Task 5: Extraction and validation (~2.5h)
+- **Objective:** `pending` posts become validated items or get a clear status.
+- **Guidance:** prompt in `prompts/extract.ts` with the post wrapped as data. Zod schema with `is_listing` and `items[]`, nullable fields, category-specific specs. Plausibility checks as in Flow 0 step 6; "negotiable" = null price plus a flag. Retry once with the Zod error, then `failed` with `error`. Quota leaves `pending`. Throttle with `INGEST_DELAY_MS`.
+- **Tests (fake LLM):** single item, multiple items, not a listing, missing price, hidden instruction, invalid then valid, invalid twice.
+- **Demo:** `npm run extract`; `npm run extract:review` prints 20 records next to source text; check by hand and log mistakes in `AI_LOG.md`.
+
+### Task 6: Normalize, dedupe and save listings (~1.5h)
+- **Objective:** clean `products`, `listings`, `stores`.
+- **Guidance:** `identityKey(item)` lowercases, strips spaces, makes model names consistent ("840g5" → "elitebook 840 g5"). Dedupe rule from Flow 0 step 7. `store_id` only from a configured shop-channel list. SOLD only when the post says so. One transaction per post.
+- **Tests:** identity key variants match; repost updates instead of inserting; different price inserts; "sold" post sets SOLD.
+- **Demo:** `npm run pipeline` fills `listings`; running twice keeps the count.
+
+### Task 7: Embeddings (~1h)
+- **Objective:** every listing has a vector.
+- **Guidance:** `buildEmbeddingText(listing)` from normalized fields. Batch-embed via the ingest key pool, write with raw SQL, record `embedding_model`. HNSW index. Failures keep null embedding.
+- **Tests:** embedding text stable, no seller contacts, null specs left out.
+- **Demo:** `npm run embed`, then `npm run search:debug "laptop for design"` prints closest listings.
+
+### Task 8: Search service and `GET /listings` (~2h)
+- **Objective:** one tested search for chat and browse.
+- **Guidance:** `searchListings({category, budget_min, budget_max, condition[], min_ram_gb, min_storage_gb, brand, query}, limit)`. SQL filters first, availability ACTIVE or UNKNOWN, non-null price when a budget is set. With a query, rank by `0.8·similarity + 0.2·freshness`; without embeddings, sort by freshness. `freshnessLabel(postedAt)`: 0-7 recent, 8-30 confirm price, >30 possibly outdated, none unknown. `GET /listings` public, Zod-validated.
+- **Tests (seeded test DB):** nothing over budget; similarity never overrides filters; works with null embeddings; freshness boundaries correct.
+- **Demo:** `curl "/listings?category=laptop&budget_max=50000"` returns cards with labels.
+
+### Task 9: `/chat` with Gemini tools (~3h)
+- **Objective:** Flow 2 working end to end through the API.
+- **Guidance:** system prompt in `prompts/chat.ts`: ask only when category/budget truly unclear, one question at a time; label general advice; never state a listing fact a tool didn't return; on no match explain and ask before widening; reply in the user's language. Tools: `search_listings` (args Zod-checked, calls Task 8), `get_listing(id)`, `present_listings({picks:[{listing_id, reason}]})` max 5. Max 3 tool calls per turn. Keep only picks from this turn's search results. Save user/assistant messages, last filters as `conversations.requirements`, a `searches` row. Last 20 messages per turn. Per-user rate limit. Quota/failure: retry once, then `{reply: fallback, suggestBrowse: true}`. Response `{conversationId, reply, cards: ListingCard[]}` with cards loaded from DB.
+- **Tests (scripted fake LLM):** vague message gets a question and no search; invented id dropped; empty search gives "not found" with no widened search; 4th tool call cut off; quota exhaustion gives fallback; user can't post to another user's conversation.
+- **Demo:** curl: "laptop for coding" → budget question; "90k" → up to 5 cards under 90,000 ETB; "cheaper ones?" continues the same conversation.
+
+### Task 10: Chat UI with cards, and Browse tab (~3h)
+- **Objective:** a first-time user completes the journey in Telegram.
+- **Guidance:** chat thread, typing indicator, cards inside messages (name, key specs, price, condition, store if known, date, freshness badge, reason, unknowns, link). Links via Telegram `openLink`. Details sheet with full specs and seller questions. Browse tab with category and max-price filters on `/listings`. Telegram theme colors, mobile first.
+- **Tests:** component test that null fields render "unknown"; manual run in Telegram on a phone.
+- **Demo:** full conversation on a real phone; hand it to someone outside the team.
+
+> **Checkpoint, Friday 08:00:** tasks 5 to 10.
+
+### Task 11: History (~1h)
+- **Objective:** users reopen past chats.
+- **Guidance:** `GET /history` lists the user's conversations (first message, date); `GET /history/:id` returns messages plus cards. History tab; opening a conversation continues it.
+- **Tests:** user A never sees user B's conversations; 404 for another user's id.
+- **Demo:** chat, close, reopen, continue from History.
+
+### Task 12: Amharic check (~1.5h)
+- **Objective:** measured Amharic support.
+- **Guidance:** `npm run eval:chat` runs 20 messages (Amharic script, Latin-letter Amharic, mixed, "negotiable", non-electronics, hidden instruction) through the real `/chat` service. Improve prompts; record pass/fail in `AI_LOG.md`.
+- **Tests:** the eval script; save its output.
+- **Demo:** eval summary plus a live Amharic chat in Telegram.
+
+### Task 13: Compare (~2h)
+- **Objective:** paste 2-3 adverts or pick listings and get a decision.
+- **Guidance:** `compare_listings(ids)` tool in chat ("compare 1 and 3"). `POST /compare` takes pasted text, runs redaction and Task 5 extraction without saving, returns a side-by-side table with unknowns marked, a verdict for the user's use, and seller questions. Compare screen. Never fetch user URLs.
+- **Tests:** missing fields show unknown, not guessed; hidden instruction in pasted ad ignored; more than 3 inputs rejected.
+- **Demo:** paste two real adverts the team hasn't tried; get table and verdict.
+
+> **Checkpoint, Friday 14:00:** tasks 11 to 13; record the first video.
+
+### Task 14: Scheduling, more sources, phones and TVs (stretch)
+- **Objective:** wider and fresher data without breaking anything.
+- **Guidance:** node-cron every 6 hours behind `ENABLE_CRON`. More channels in config; phone and TV spec schemas. Re-run all tests and both eval scripts.
+- **Demo:** a phone query returns phone cards and laptop tests still pass.
+
+### Task 15: Hardening and submission (Friday 18:00 to 20:00)
+- **Objective:** demo-ready submission.
+- **Guidance:** test an unavailable source, all Gemini keys failing (fallback appears), strange input. Scan for secrets. Keep the Render API awake. 2-minute video and one-page description, including the request diagram and an AI_LOG entry.
+- **Demo:** every item on the product_and_steps.md Part 4 checklist ticked.
+
+## If you fall behind
+Drop in this order: Task 14, then Task 11, then the Compare screen (keep the chat `compare_listings` tool). Never drop auth on `/chat`.
+
+## Open items
+- Confirm which Gemini models are on the free tier: on day one, list models available to the key and set the model env vars from that.
+- Any template or reused code (grammY, Mini App starter) to be recorded in the submission's "reused code" section.
