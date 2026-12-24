@@ -1,6 +1,6 @@
 import { ApiError } from "@google/genai";
 import { describe, expect, it } from "vitest";
-import { KeyPool, LlmSetupError, QuotaExhaustedError, TransientLlmError } from "./llm.ts";
+import { BadRequestError, KeyPool, LlmSetupError, QuotaExhaustedError, readQuotaError, TransientLlmError } from "./llm.ts";
 
 const fail = (status: number, message = "x") => new ApiError({ status, message });
 const logs: string[] = [];
@@ -47,5 +47,41 @@ describe("KeyPool", () => {
     await expect(pool.run(async () => { throw fail(503); }, log)).rejects.toThrow(TransientLlmError);
     await expect(pool.run(async () => { throw new Error("socket"); }, log)).rejects.toThrow(TransientLlmError);
     await expect(pool.run(async () => { throw fail(404, "model not found"); }, log)).rejects.toThrow(LlmSetupError);
+  });
+
+  const quotaBody = (quotaId: string, retryDelay?: string) => JSON.stringify({ error: { code: 429, status: "RESOURCE_EXHAUSTED", details: [
+    { "@type": "type.googleapis.com/google.rpc.QuotaFailure", violations: [{ quotaId }] },
+    ...(retryDelay ? [{ "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay }] : []),
+  ] } });
+  const perMinute = "GenerateRequestsPerMinutePerProjectPerModel-FreeTier";
+  const perDay = "GenerateRequestsPerDayPerProjectPerModel-FreeTier";
+
+  it("reads the wait and the kind of limit from a 429", () => {
+    expect(readQuotaError(quotaBody(perMinute, "34.2s"))).toEqual({ retryAfterMs: 34_200, daily: false });
+    expect(readQuotaError(quotaBody(perDay, "12s"))).toEqual({ retryAfterMs: 12_000, daily: true });
+    expect(readQuotaError("too many requests")).toEqual({ retryAfterMs: null, daily: false });
+  });
+
+  it("rests a key as long as Gemini asks, and for the daily rest after a daily limit", async () => {
+    let now = 0;
+    const pool = new KeyPool(["a", "b"], 1000, () => now, 500_000);
+    const bodies: Record<string, string> = { a: quotaBody(perDay, "5s"), b: quotaBody(perMinute, "34s") };
+    const call = async (k: string) => {
+      if (bodies[k]) throw fail(429, bodies[k]);
+      return k;
+    };
+    await expect(pool.run(call, log)).rejects.toMatchObject({ daily: false, retryAfterMs: 34_000 });
+    now = 34_000;
+    bodies.b = quotaBody(perDay);
+    await expect(pool.run(call, log)).rejects.toMatchObject({ daily: true, retryAfterMs: 466_000 });
+    now = 500_000;
+    delete bodies.a;
+    expect(await pool.run(call, log)).toBe("a");
+  });
+
+  it("tells a refused request from an unknown model", async () => {
+    const pool = new KeyPool(["a"], 1000);
+    await expect(pool.run(async () => { throw fail(400, "schema"); }, log)).rejects.toThrow(BadRequestError);
+    await expect(pool.run(async () => { throw fail(404); }, log)).rejects.not.toBeInstanceOf(BadRequestError);
   });
 });

@@ -28,4 +28,9 @@ describe("settings", () => {
     expect(() => parseSettings({ ...base, lookbackDays: 0 })).toThrow(/lookbackDays/);
     expect(() => parseSettings({ ...base, lookBackDays: 3 })).toThrow(/lookBackDays/);
   });
+  it("fills in the retry settings, and rejects bad ones", () => {
+    expect(parseSettings(base).retry).toMatchObject({ rounds: 3, fetchAttempts: 4, databaseAttempts: 5 });
+    expect(parseSettings({ ...base, retry: { rounds: 5 } }).retry).toMatchObject({ rounds: 5, firstWaitSeconds: 30 });
+    expect(() => parseSettings({ ...base, retry: { rounds: 0 } })).toThrow(/rounds/);
+  });
 });

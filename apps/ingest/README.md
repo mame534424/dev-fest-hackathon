@@ -25,6 +25,7 @@ npm run db:migrate                   # backend owner's migrations, on your own d
 | `lookbackDays` | How many days back to read |
 | `maxPagesPerChannel` | Safety cap; a page holds up to about 20 posts |
 | `categories` | `LAPTOP`, `PHONE`, `TV`. Posts about anything else are skipped |
+| `retry` | How a run recovers from failures, see below |
 
 `ingest:watch` reads the channel list again on every run. Restart it after changing `scrapeEveryHours`.
 Posts skipped while a category was off stay skipped when you turn it on.
@@ -49,7 +50,21 @@ Every command can be run again safely.
 4. `normalize.ts` builds the `identity_key`; `save.ts` runs the upsert from CONTRACT.md. Listings and post status are saved in one transaction.
 5. `embed.ts` embeds a short text made from the clean fields, with no task prefix. The backend should embed the user's query with the same model, also without a prefix.
 
-If Gemini's quota runs out, posts stay `PENDING` and the next run continues.
+## When something fails
+A run recovers by itself; nobody has to start it again or clean up. The numbers are in `retry` in `ingest.config.json`.
+
+| Problem | What the run does |
+|---|---|
+| Telegram page: network error, 5xx or 429 | Up to `fetchAttempts` tries with growing waits, or the wait Telegram asks for. A channel that still fails gets a second try after the others, from the page where it stopped. A missing or private channel is not tried again |
+| Gemini timeout or server error | The post waits for the next round of the same run (`rounds`, with waits from `firstWaitSeconds` up to `maxWaitSeconds`). After the last round it stays `PENDING` for the next run |
+| Gemini's answer fails the checks | Asked again at once with the reasons, then in the later rounds. After that it stays `FAILED` with the reason, and later runs leave it alone. The checks are the same in every round |
+| Gemini's per-minute limit | Waits as long as Gemini asks, else `GEMINI_KEY_COOLDOWN_MS` |
+| Gemini's daily limit | Extraction stops and the rest stays `PENDING`; the next run continues |
+| Embedding batch fails | Tried again in smaller batches, at last one listing at a time |
+| Database connection lost | The statement or transaction runs again, up to `databaseAttempts` times, then the run fails |
+| Wrong key, unknown model, refused request | Stops at once with the reason. Waiting would not help |
+
+`ingest:watch` survives a failed run and tries again on the next interval. `npm run pipeline` and `ingest:watch` end each run with one `run finished` line: what was done, what is left and why.
 
 ## Known limits
 - An edited post is read again only while it is inside `lookbackDays`.

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type Db, utc } from "./db.ts";
-import { answer, FakeLlm, notAListing } from "./fakeLlm.ts";
-import { LlmSetupError, QuotaExhaustedError, TransientLlmError } from "./llm.ts";
+import { answer, FakeLlm, notAListing, testRetry } from "./fakeLlm.ts";
+import { BadRequestError, LlmSetupError, QuotaExhaustedError, TransientLlmError } from "./llm.ts";
 import { processPending } from "./process.ts";
 import { createTestDb, testDatabaseUrl } from "./testDb.ts";
 
@@ -24,8 +24,8 @@ describe.skipIf(!testDatabaseUrl)("processPending with a real database", () => {
     );
   }
   const waits: number[] = [];
-  const process = (llm: FakeLlm, stores = new Map<string, string>()) =>
-    processPending(db, llm, { categories: ["LAPTOP"], stores, delayMs: 1, cooldownMs: 99, sleep: async (ms) => void waits.push(ms), log: () => {} });
+  const process = (llm: FakeLlm, stores = new Map<string, string>(), retry = { ...testRetry, rounds: 1 }) =>
+    processPending(db, llm, { categories: ["LAPTOP"], stores, delayMs: 1, cooldownMs: 99, retry, sleep: async (ms) => void waits.push(ms), log: () => {} });
   const listings = async () => (await db.query("SELECT l.*, p.identity_key FROM listings l JOIN products p ON p.id = l.product_id ORDER BY l.id")).rows;
   const statuses = async () => (await db.query("SELECT status, error FROM raw_posts ORDER BY id")).rows;
 
@@ -138,6 +138,71 @@ describe.skipIf(!testDatabaseUrl)("processPending with a real database", () => {
     expect(result).toMatchObject({ extracted: 1, stillPending: 1 });
     expect(waits.filter((w) => w === 99)).toHaveLength(3);
     expect((await statuses())[1]).toEqual({ status: "PENDING", error: null });
+  });
+
+  const inRounds = (llm: FakeLlm, retry = testRetry) => process(llm, new Map(), retry);
+
+  it("waits as long as Gemini asks when it says so", async () => {
+    await addPost(text("45,000"), 1);
+    waits.length = 0;
+    const limit = new QuotaExhaustedError("limit", { retryAfterMs: 34_000 });
+    expect(await inRounds(new FakeLlm([limit, answer(g5)]))).toMatchObject({ extracted: 1, stillPending: 0, pendingReason: null });
+    expect(waits).toEqual([34_000]);
+  });
+
+  it("a daily limit stops at once, leaves the rest pending and gives the reason; the next run continues", async () => {
+    await addPost(text("45,000"), 1);
+    await addPost(text("45,000"), 2);
+    waits.length = 0;
+    const daily = new QuotaExhaustedError("limit", { daily: true, retryAfterMs: 5 });
+    expect(await inRounds(new FakeLlm([answer(g5), daily]))).toMatchObject({ extracted: 1, stillPending: 1, pendingReason: "Gemini's daily quota is used up" });
+    expect(waits).toEqual([1]);
+    expect(await inRounds(new FakeLlm([answer(g5)]))).toMatchObject({ extracted: 1, stillPending: 0 });
+  });
+
+  it("tries timeouts and invalid answers again in later rounds, with growing waits", async () => {
+    await addPost(text("45,000"), 1);
+    await addPost("HP EliteBook 840 G6 50,000", 2);
+    waits.length = 0;
+    const llm = new FakeLlm([
+      new TransientLlmError("timeout"), "junk", "junk", // round 1
+      new TransientLlmError("timeout"), "junk", "junk", // round 2
+      answer({ ...g5, price_etb: 45000 }), answer({ brand: "HP", model: "EliteBook 840 G6", price_etb: 50000 }), // round 3
+    ]);
+    expect(await inRounds(llm)).toMatchObject({ extracted: 2, failed: 0, stillPending: 0, inserted: 2 });
+    expect(waits.filter((w) => w >= 1000)).toEqual([1000, 2000]);
+    expect(await statuses()).toEqual(Array(2).fill({ status: "EXTRACTED", error: null }));
+  });
+
+  it("gives up after the last round: invalid stays FAILED for good, unanswered stays PENDING", async () => {
+    await addPost(text("ask"), 1);
+    await addPost(text("45,000"), 2);
+    const invented = () => answer({ ...g5, price_etb: 45000 }); // not in the first post: never accepted, in any round
+    const llm = new FakeLlm((user) => (user.includes("ask") ? invented() : new TransientLlmError("Gemini HTTP 503")));
+    expect(await inRounds(llm)).toMatchObject({ extracted: 0, failed: 1, stillPending: 1, pendingReason: "Gemini HTTP 503" });
+    expect(llm.requests.filter((r) => r.user.includes("ask"))).toHaveLength(6); // two per round
+    expect((await statuses()).map((s) => s.status)).toEqual(["FAILED", "PENDING"]);
+    expect(await listings()).toEqual([]);
+    expect(await inRounds(new FakeLlm([answer({ ...g5, price_etb: 45000 })]))).toMatchObject({ extracted: 1, failed: 0 });
+    expect((await statuses())[0]).toMatchObject({ status: "FAILED", error: expect.stringContaining("not in the advert") });
+  });
+
+  it("ends a round early when Gemini is down, and takes up every post in the next", async () => {
+    for (let day = 1; day <= 5; day += 1) await addPost(text("45,000"), day);
+    let calls = 0;
+    const llm = new FakeLlm(() => ((calls += 1) <= 3 ? new TransientLlmError("down") : answer(g5)));
+    expect(await inRounds(llm)).toMatchObject({ extracted: 5, stillPending: 0 });
+    expect(calls).toBe(8);
+  });
+
+  it("a refused request stops the run, but one refused post does not", async () => {
+    await addPost("strange", 1);
+    await addPost(text("45,000"), 2);
+    await expect(inRounds(new FakeLlm([new BadRequestError("schema")]))).rejects.toThrow("schema");
+    expect((await statuses()).map((s) => s.status)).toEqual(["PENDING", "PENDING"]);
+    await db.query("UPDATE raw_posts SET posted_at = '2026-12-23' WHERE id = 1"); // now second in line
+    const llm = new FakeLlm((user) => (user.includes("strange") ? new BadRequestError("text") : answer(g5)));
+    expect(await inRounds(llm)).toMatchObject({ extracted: 1, failed: 1 });
   });
 
   it("a timeout leaves only that post pending; a wrong setup stops the run", async () => {

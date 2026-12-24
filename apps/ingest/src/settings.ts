@@ -23,6 +23,26 @@ const settingsSchema = z.strictObject({
   // Safety cap. Paging normally stops at lookbackDays; a page holds about 20 posts.
   maxPagesPerChannel: z.number().int().min(1).max(500).default(50),
   categories: z.array(categorySchema).min(1),
+  // What a run does by itself when something fails.
+  retry: z
+    .strictObject({
+      // Passes over posts and listings that failed, the first pass included.
+      rounds: z.number().int().min(1).max(10).default(3),
+      // Wait before the second pass or the second try of a channel. Doubles each time, up to maxWaitSeconds.
+      firstWaitSeconds: z.number().min(0).default(30),
+      maxWaitSeconds: z.number().min(0).default(300),
+      // A pass ends early after this many failures in a row: the service is down, not the post.
+      endRoundAfterFailures: z.number().int().min(1).default(3),
+      // Tries for one Telegram page.
+      fetchAttempts: z.number().int().min(1).max(10).default(4),
+      // Waits in a row for Gemini's per-minute limit before the quota counts as used up.
+      quotaWaits: z.number().int().min(0).max(60).default(5),
+      // How long a key rests after hitting its daily limit.
+      dailyQuotaRestMinutes: z.number().min(1).default(60),
+      databaseAttempts: z.number().int().min(1).max(20).default(5),
+      databaseFirstWaitSeconds: z.number().min(0).default(2),
+    })
+    .prefault({}),
   telegram: z.strictObject({
     channels: z
       .array(channelSchema)

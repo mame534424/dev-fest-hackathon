@@ -39,7 +39,7 @@ function setup(responses: Record<string, string | number | (() => Response)>, op
   const waits: number[] = [];
   const logs: string[] = [];
   const collector = new TelegramCollector({
-    channels: ["shop_a"], lookbackDays: 30, maxPages: 10, delayMs: 4000, ...options,
+    channels: ["shop_a"], lookbackDays: 30, maxPages: 10, delayMs: 4000, fetchAttempts: 3, secondTryMs: 30_000, maxWaitMs: 60_000, ...options,
     now: () => now,
     sleep: async (ms) => void waits.push(ms),
     log: (m) => logs.push(m),
@@ -90,8 +90,10 @@ describe("TelegramCollector", () => {
       { channels: ["shop_a", "shop_b", "shop_c"] },
     );
     expect(await ids(t.collector)).toEqual([5, 30]);
-    expect(t.requested.filter((r) => r === "shop_a?before=30")).toHaveLength(2); // retried once
-    expect(t.requested.filter((r) => r === "shop_b")).toHaveLength(1);
+    expect(t.requested.filter((r) => r === "shop_a?before=30")).toHaveLength(6); // three tries, then three more after the other channels
+    expect(t.requested.filter((r) => r === "shop_b")).toHaveLength(1); // a missing channel is not tried again
+    expect(t.collector.incomplete).toEqual(["shop_a", "shop_b"]);
+    expect(t.logs.join()).toContain("shop_a: 1 posts from the last 30 days, newest post 2026-12-23 (incomplete: HTTP 503)");
   });
   it("reports a channel without a public preview", async () => {
     const t = setup({
@@ -104,5 +106,46 @@ describe("TelegramCollector", () => {
     const t = setup({ shop_a: post("shop_a", 30, 400) });
     expect(await ids(t.collector)).toEqual([]);
     expect(t.logs.join()).toContain("0 posts from the last 30 days, newest post 2025-11-19");
+  });
+
+  /** Answers in turn, then keeps giving the last one. */
+  const inTurn = (...answers: (() => Response)[]) => () => (answers.length > 1 ? answers.shift()! : answers[0]!)();
+  const ok = (html: string) => () => new Response(html);
+  const status = (code: number, headers?: Record<string, string>) => () => new Response("", { status: code, headers });
+  const networkError = () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "UND_ERR_CONNECT_TIMEOUT" } }); };
+
+  it("tries a page again after network and server errors, waiting longer each time", async () => {
+    const t = setup({ shop_a: inTurn(networkError, status(502), ok(post("shop_a", 1, 1))) });
+    expect(await ids(t.collector)).toEqual([1]);
+    expect(t.waits).toEqual([4000, 8000]);
+    expect(t.collector.incomplete).toEqual([]);
+  });
+
+  it("waits as long as a 429 asks, and leaves the channel for the next run when that is too long", async () => {
+    const t = setup({ shop_a: inTurn(status(429, { "retry-after": "45" }), ok(post("shop_a", 1, 1))) });
+    expect(await ids(t.collector)).toEqual([1]);
+    expect(t.waits).toEqual([45_000]);
+
+    const long = setup({ shop_a: status(429, { "retry-after": "3600" }) });
+    expect(await ids(long.collector)).toEqual([]);
+    expect(long.requested).toHaveLength(1);
+    expect(long.logs.join()).toContain("asked to wait 3600 s");
+  });
+
+  it("gives a failed channel a second try after the others, from the page where it stopped", async () => {
+    const t = setup(
+      {
+        shop_a: post("shop_a", 30, 1),
+        "shop_a?before=30": inTurn(networkError, networkError, networkError, ok(post("shop_a", 20, 2))),
+        shop_b: post("shop_b", 1, 1),
+      },
+      { channels: ["shop_a", "shop_b"] },
+    );
+    expect(await ids(t.collector)).toEqual([1, 20, 30]);
+    expect(t.requested.filter((r) => r === "shop_a")).toHaveLength(1);
+    expect(t.requested.indexOf("shop_b")).toBeLessThan(t.requested.lastIndexOf("shop_a?before=30"));
+    expect(t.waits).toContain(30_000);
+    expect(t.logs.join()).toContain("UND_ERR_CONNECT_TIMEOUT");
+    expect(t.collector.incomplete).toEqual([]);
   });
 });

@@ -3,6 +3,17 @@
   "lookbackDays": 90,
   "maxPagesPerChannel": 150,
   "categories": ["LAPTOP"],
+  "retry": {
+    "rounds": 3,
+    "firstWaitSeconds": 30,
+    "maxWaitSeconds": 300,
+    "endRoundAfterFailures": 3,
+    "fetchAttempts": 4,
+    "quotaWaits": 5,
+    "dailyQuotaRestMinutes": 60,
+    "databaseAttempts": 5,
+    "databaseFirstWaitSeconds": 2
+  },
   "telegram": {
     "channels": [
       { "username": "Dagicomputers", "storeName": null },

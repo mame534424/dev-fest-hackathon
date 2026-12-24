@@ -21,8 +21,8 @@ describe.skipIf(!testDatabaseUrl)("collectAll with a real database", () => {
   it("stores redacted posts, survives a failing source, and adds nothing the second time", async () => {
     const quiet = () => {};
     const good = source([post(1, `HP 840 45,000 call ${phone} @shop_owner`), post(2, "Dell 7490")]);
-    expect(await collectAll(db, [broken, good], quiet)).toEqual({ collected: 2, added: 2, edited: 0, failed: 0 });
-    expect(await collectAll(db, [good], quiet)).toEqual({ collected: 2, added: 0, edited: 0, failed: 0 });
+    expect(await collectAll(db, [broken, good], quiet)).toEqual({ collected: 2, added: 2, edited: 0, failed: 0, incomplete: ["broken"] });
+    expect(await collectAll(db, [good], quiet)).toEqual({ collected: 2, added: 0, edited: 0, failed: 0, incomplete: [] });
 
     const { rows } = await db.query("SELECT text_redacted, status, posted_at FROM raw_posts ORDER BY id");
     expect(rows).toHaveLength(2);
@@ -39,14 +39,21 @@ describe.skipIf(!testDatabaseUrl)("collectAll with a real database", () => {
   it("puts an edited post back in line, once", async () => {
     await db.query("UPDATE raw_posts SET status = 'EXTRACTED' WHERE url LIKE '%/2'");
     const edited = source([post(2, "Dell 7490 SOLD")]);
-    expect(await collectAll(db, [edited], () => {})).toEqual({ collected: 1, added: 0, edited: 1, failed: 0 });
-    expect(await collectAll(db, [edited], () => {})).toEqual({ collected: 1, added: 0, edited: 0, failed: 0 });
+    expect(await collectAll(db, [edited], () => {})).toEqual({ collected: 1, added: 0, edited: 1, failed: 0, incomplete: [] });
+    expect(await collectAll(db, [edited], () => {})).toEqual({ collected: 1, added: 0, edited: 0, failed: 0, incomplete: [] });
     const { rows } = await db.query("SELECT text_redacted, status FROM raw_posts WHERE url LIKE '%/2'");
     expect(rows).toEqual([{ text_redacted: "Dell 7490 SOLD", status: "PENDING" }]);
   });
 
+  it("stops when the database is gone instead of failing every post", async () => {
+    let queries = 0;
+    const gone = { query: async () => { queries += 1; throw Object.assign(new Error("connect"), { code: "ECONNREFUSED" }); } } as unknown as Db;
+    await expect(collectAll(gone, [source([post(8, "a"), post(9, "b")])], () => {})).rejects.toThrow("connect");
+    expect(queries).toBe(1);
+  });
+
   it("keeps going when one post is invalid", async () => {
     const result = await collectAll(db, [source([{ ...post(3, "x"), url: "nope" }, post(4, "Lenovo T480")])], () => {});
-    expect(result).toEqual({ collected: 2, added: 1, edited: 0, failed: 1 });
+    expect(result).toEqual({ collected: 2, added: 1, edited: 0, failed: 1, incomplete: [] });
   });
 });

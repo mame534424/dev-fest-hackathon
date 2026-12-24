@@ -1,51 +1,78 @@
 // Entry point: npm run <command> from the repo root. See README.md.
-import { collectAll } from "./collect.ts";
+import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
+import { type CollectSummary, collectAll } from "./collect.ts";
 import { ConfigError, geminiOptions, loadConfig } from "./config.ts";
 import { createDb, type Db } from "./db.ts";
 import { printReview, printSearch } from "./debug.ts";
-import { embedMissing } from "./embed.ts";
+import { type EmbedSummary, embedMissing } from "./embed.ts";
 import { GeminiLlm } from "./llm.ts";
-import { processPending } from "./process.ts";
+import { type ProcessSummary, processPending, type RoundPolicy } from "./process.ts";
 import { repeat } from "./schedule.ts";
-import { loadSettings } from "./settings.ts";
+import { loadSettings, type Settings } from "./settings.ts";
 import { TelegramCollector } from "./sources/telegram.ts";
+import { summaryLine } from "./summary.ts";
+
+const CONNECT_TIMEOUT_MS = 5000;
 
 const config = orExit(loadConfig);
+
+// Node gives each address of a host 500 ms to connect (t.me and Gemini have an IPv4 and an IPv6 one).
+// On a slow connection that fails with "fetch failed" although the site is up.
+setDefaultAutoSelectFamilyAttemptTimeout(CONNECT_TIMEOUT_MS);
+
 let llm: GeminiLlm | undefined;
-const gemini = () => (llm ??= new GeminiLlm(geminiOptions(config)));
+const gemini = () =>
+  (llm ??= new GeminiLlm({ ...geminiOptions(config), dailyRestMs: loadSettings().retry.dailyQuotaRestMinutes * 60_000 }));
 
 // Settings are read again on every run, so channels can be changed while `watch` is running.
-async function collect(db: Db): Promise<void> {
+function collect(db: Db): Promise<CollectSummary> {
   const settings = loadSettings();
-  await collectAll(db, [
+  return collectAll(db, [
     new TelegramCollector({
       channels: settings.telegram.channels.map((c) => c.username),
       lookbackDays: settings.lookbackDays,
       maxPages: settings.maxPagesPerChannel,
       delayMs: config.INGEST_DELAY_MS,
+      fetchAttempts: settings.retry.fetchAttempts,
+      secondTryMs: settings.retry.firstWaitSeconds * 1000,
+      maxWaitMs: settings.retry.maxWaitSeconds * 1000,
     }),
   ]);
 }
 
-async function extract(db: Db): Promise<void> {
+const roundPolicy = ({ retry }: Settings): RoundPolicy => ({
+  rounds: retry.rounds,
+  firstWaitMs: retry.firstWaitSeconds * 1000,
+  maxWaitMs: retry.maxWaitSeconds * 1000,
+  endRoundAfterFailures: retry.endRoundAfterFailures,
+  quotaWaits: retry.quotaWaits,
+});
+
+function extract(db: Db): Promise<ProcessSummary> {
   const settings = loadSettings();
-  await processPending(db, gemini(), {
+  return processPending(db, gemini(), {
     categories: settings.categories,
     stores: new Map(settings.telegram.channels.flatMap((c) => (c.storeName ? [[c.username.toLowerCase(), c.storeName]] : []))),
     delayMs: config.INGEST_DELAY_MS,
     cooldownMs: config.GEMINI_KEY_COOLDOWN_MS,
+    retry: roundPolicy(settings),
   });
 }
 
-async function embed(db: Db): Promise<void> {
-  await embedMissing(db, gemini(), { delayMs: config.INGEST_DELAY_MS });
+function embed(db: Db): Promise<EmbedSummary> {
+  return embedMissing(db, gemini(), {
+    delayMs: config.INGEST_DELAY_MS,
+    cooldownMs: config.GEMINI_KEY_COOLDOWN_MS,
+    retry: roundPolicy(loadSettings()),
+  });
 }
 
 async function pipeline(db: Db): Promise<void> {
   gemini(); // fail before scraping if the keys are missing
-  await collect(db);
-  await extract(db);
-  await embed(db);
+  const collected = await collect(db);
+  const extracted = await extract(db);
+  const embedded = await embed(db);
+  console.log(summaryLine(collected, extracted, embedded));
 }
 
 async function watch(db: Db): Promise<void> {
@@ -62,7 +89,7 @@ async function watch(db: Db): Promise<void> {
   await repeat(() => pipeline(db), { everyMs: everyHours * 3_600_000, signal: stop.signal });
 }
 
-const commands: Record<string, (db: Db, args: string[]) => Promise<void>> = {
+const commands: Record<string, (db: Db, args: string[]) => Promise<unknown>> = {
   collect,
   extract,
   embed,
@@ -86,8 +113,12 @@ if (!command) {
   console.error(`Commands: ${Object.keys(commands).join(", ")}`);
   process.exit(1);
 }
-orExit(loadSettings);
-const db = createDb(config.DATABASE_URL);
+const { retry } = orExit(loadSettings);
+const db = createDb(config.DATABASE_URL, {
+  attempts: retry.databaseAttempts,
+  firstWaitMs: retry.databaseFirstWaitSeconds * 1000,
+  maxWaitMs: retry.maxWaitSeconds * 1000,
+});
 try {
   await command(db, process.argv.slice(3));
 } catch (err) {

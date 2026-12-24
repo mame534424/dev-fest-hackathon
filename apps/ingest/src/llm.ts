@@ -1,17 +1,27 @@
 import { ApiError, GoogleGenAI } from "@google/genai";
+import { describeError } from "./retry.ts";
 
 // Gemini for ingestion only, with its own keys, so a scrape can't use up the chat quota.
 
 /** What the rest of ingestion needs from a model. Tests pass a fake. */
 export interface Llm {
   readonly embedModel: string;
-  generateJson(request: { system: string; user: string; schema: unknown }): Promise<string>;
+  generateJson(request: { system: string; user: string; schema: unknown; temperature?: number }): Promise<string>;
   embed(texts: string[]): Promise<number[][]>;
 }
 
 /** Every key is over its limit. The work stays pending. */
 export class QuotaExhaustedError extends Error {
   override name = "QuotaExhaustedError";
+  /** When the first key can be used again, if known. */
+  readonly retryAfterMs: number | null;
+  /** True for a daily limit: waiting inside this run won't help. */
+  readonly daily: boolean;
+  constructor(message: string, { retryAfterMs = null, daily = false }: { retryAfterMs?: number | null; daily?: boolean } = {}) {
+    super(message);
+    this.retryAfterMs = retryAfterMs;
+    this.daily = daily;
+  }
 }
 /** Timeout, network or server trouble. Worth trying again. */
 export class TransientLlmError extends Error {
@@ -21,18 +31,31 @@ export class TransientLlmError extends Error {
 export class LlmSetupError extends Error {
   override name = "LlmSetupError";
 }
+/** HTTP 400: Gemini refused what we sent. Either our request is wrong, or this one text is. */
+export class BadRequestError extends LlmSetupError {
+  override name = "BadRequestError";
+}
+
+/** Reads a 429 body: how long Gemini asks us to wait, and whether it is the daily limit. */
+export function readQuotaError(message: string): { retryAfterMs: number | null; daily: boolean } {
+  const delay = /"retryDelay"\s*:\s*"([\d.]+)s"/.exec(message)?.[1];
+  // Google sends a short retryDelay with daily limits too, so the quota's name decides.
+  return { retryAfterMs: delay ? Math.ceil(Number(delay) * 1000) : null, daily: /"quotaId"\s*:\s*"[^"]*PerDay/i.test(message) };
+}
 
 /** Hands out keys in turn and rests a key that hit its limit. Never exposes a key in a message. */
 export class KeyPool {
-  readonly #keys: { value: string; label: string; restUntil: number; rejected: boolean }[];
+  readonly #keys: { value: string; label: string; restUntil: number; daily: boolean; rejected: boolean }[];
   readonly #cooldownMs: number;
+  readonly #dailyRestMs: number;
   readonly #now: () => number;
   #next = 0;
 
-  constructor(keys: string[], cooldownMs: number, now: () => number = Date.now) {
+  constructor(keys: string[], cooldownMs: number, now: () => number = Date.now, dailyRestMs = 3_600_000) {
     if (keys.length === 0) throw new LlmSetupError("GEMINI_INGEST_KEYS is empty");
-    this.#keys = keys.map((value, i) => ({ value, label: `key ${i + 1} of ${keys.length}`, restUntil: 0, rejected: false }));
+    this.#keys = keys.map((value, i) => ({ value, label: `key ${i + 1} of ${keys.length}`, restUntil: 0, daily: false, rejected: false }));
     this.#cooldownMs = cooldownMs;
+    this.#dailyRestMs = dailyRestMs;
     this.#now = now;
   }
 
@@ -45,20 +68,28 @@ export class KeyPool {
       } catch (err) {
         const status = err instanceof ApiError ? err.status : undefined;
         if (status === 429) {
-          key.restUntil = this.#now() + this.#cooldownMs;
-          log(`gemini: ${key.label} hit its limit, resting it`);
+          const { retryAfterMs, daily } = readQuotaError((err as Error).message);
+          key.daily = daily;
+          key.restUntil = this.#now() + (daily ? this.#dailyRestMs : (retryAfterMs ?? this.#cooldownMs));
+          log(`gemini: ${key.label} hit its ${daily ? "daily" : "per-minute"} limit, resting it`);
         } else if (status === 401 || status === 403 || (status === 400 && /api.?key/i.test((err as Error).message))) {
           key.rejected = true;
           log(`gemini: ${key.label} was rejected, check it in .env`);
         } else if (status !== undefined && status >= 400 && status < 500 && status !== 408) {
-          throw new LlmSetupError(`Gemini refused the request (HTTP ${status}): ${(err as Error).message.slice(0, 300)}`);
+          const Refused = status === 400 ? BadRequestError : LlmSetupError;
+          throw new Refused(`Gemini refused the request (HTTP ${status}): ${(err as Error).message.slice(0, 600)}`);
         } else {
-          throw new TransientLlmError(status ? `Gemini HTTP ${status}` : `Gemini call failed: ${(err as Error).name}`);
+          throw new TransientLlmError(status ? `Gemini HTTP ${status}` : `Gemini call failed: ${describeError(err)}`);
         }
       }
     }
-    if (this.#keys.every((k) => k.rejected)) throw new LlmSetupError("Gemini rejected every key in GEMINI_INGEST_KEYS");
-    throw new QuotaExhaustedError("every Gemini ingest key is over its limit");
+    const usable = this.#keys.filter((k) => !k.rejected);
+    if (usable.length === 0) throw new LlmSetupError("Gemini rejected every key in GEMINI_INGEST_KEYS");
+    const daily = usable.every((k) => k.daily);
+    throw new QuotaExhaustedError(`every Gemini ingest key is over its ${daily ? "daily" : "per-minute"} limit`, {
+      daily,
+      retryAfterMs: Math.max(0, Math.min(...usable.map((k) => k.restUntil)) - this.#now()),
+    });
   }
 
   #take() {
@@ -79,18 +110,22 @@ export interface GeminiOptions {
   embedModel: string;
   embeddingDim: number;
   cooldownMs: number;
+  dailyRestMs?: number;
 }
 
 export class GeminiLlm implements Llm {
   readonly embedModel: string;
   readonly #options: GeminiOptions;
-  readonly #pool: KeyPool;
+  // Gemini counts its limits per model, so a used-up extraction quota must not stop the embeddings.
+  readonly #extractPool: KeyPool;
+  readonly #embedPool: KeyPool;
   readonly #clients = new Map<string, GoogleGenAI>();
 
   constructor(options: GeminiOptions) {
     this.#options = options;
     this.embedModel = options.embedModel;
-    this.#pool = new KeyPool(options.keys, options.cooldownMs);
+    this.#extractPool = new KeyPool(options.keys, options.cooldownMs, Date.now, options.dailyRestMs);
+    this.#embedPool = new KeyPool(options.keys, options.cooldownMs, Date.now, options.dailyRestMs);
   }
 
   #client(key: string): GoogleGenAI {
@@ -102,19 +137,19 @@ export class GeminiLlm implements Llm {
     return client;
   }
 
-  async generateJson({ system, user, schema }: { system: string; user: string; schema: unknown }): Promise<string> {
-    const response = await this.#pool.run((key) =>
+  async generateJson({ system, user, schema, temperature = 0 }: Parameters<Llm["generateJson"]>[0]): Promise<string> {
+    const response = await this.#extractPool.run((key) =>
       this.#client(key).models.generateContent({
         model: this.#options.extractModel,
         contents: user,
-        config: { systemInstruction: system, temperature: 0, responseMimeType: "application/json", responseJsonSchema: schema },
+        config: { systemInstruction: system, temperature, responseMimeType: "application/json", responseJsonSchema: schema },
       }),
     );
     return response.text ?? "";
   }
 
   async embed(texts: string[]): Promise<number[][]> {
-    const response = await this.#pool.run((key) =>
+    const response = await this.#embedPool.run((key) =>
       this.#client(key).models.embedContent({
         model: this.#options.embedModel,
         // One Content per text: plain strings can be merged into a single vector by gemini-embedding-2.

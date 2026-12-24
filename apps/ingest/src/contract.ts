@@ -53,5 +53,7 @@ export type ExtractionResult = z.infer<typeof extractionResultSchema>;
 /** Source adapters implement this. One adapter per source; one failing source never stops the run. */
 export interface Collector {
   readonly source: string;
+  /** After collect(): what could not be read completely, for example channel names. */
+  readonly incomplete?: readonly string[];
   collect(): Promise<CollectedPost[]>;
 }
