@@ -23,6 +23,8 @@ const settingsSchema = z.strictObject({
   // Safety cap. Paging normally stops at lookbackDays; a page holds about 20 posts.
   maxPagesPerChannel: z.number().int().min(1).max(500).default(50),
   categories: z.array(categorySchema).min(1),
+  // Posts sent to Gemini in one request. Above 1, a result that fails its checks is asked for again alone.
+  postsPerRequest: z.number().int().min(1).max(10).default(1),
   // What a run does by itself when something fails.
   retry: z
     .strictObject({

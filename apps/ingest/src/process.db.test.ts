@@ -205,6 +205,35 @@ describe.skipIf(!testDatabaseUrl)("processPending with a real database", () => {
     expect(await inRounds(llm)).toMatchObject({ extracted: 1, failed: 1 });
   });
 
+  it("several posts per request: saves each result, and asks alone about the ones that are not usable", async () => {
+    const texts = [text("45,000"), "HP EliteBook 840 G6 50,000", "Merry Christmas", text("46,000")];
+    for (const [i, t] of texts.entries()) await addPost(t, i + 1, `shop_${i}`);
+    const g6 = answer({ brand: "HP", model: "EliteBook 840 G6", price_etb: 50000 });
+    const llm = new FakeLlm((user) => {
+      const asked = JSON.parse(user.split("\n")[0]!);
+      if (typeof asked === "string") return g6;
+      return { results: asked.map(({ id, text: t }: { id: number; text: string }) => ({
+        id, ...(t.includes("Merry") ? notAListing : t.includes("G6") ? answer({ brand: "HP", model: "EliteBook 840 G6", price_etb: 45000 }) : answer({ ...g5, price_etb: t.includes("46") ? 46000 : 45000 })),
+      })) };
+    });
+    waits.length = 0;
+    const result = await processPending(db, llm, {
+      categories: ["LAPTOP"], stores: new Map(), delayMs: 1, cooldownMs: 99, retry: testRetry, postsPerRequest: 3, sleep: async (ms) => void waits.push(ms), log: () => {},
+    });
+    expect(result).toMatchObject({ extracted: 3, skipped: 1, failed: 0, stillPending: 0 });
+    expect((await listings()).map((l) => [l.seller_key, l.price_etb])).toEqual([["telegram:shop_0", 45000], ["telegram:shop_1", 50000], ["telegram:shop_3", 46000]]);
+    expect(llm.requests).toHaveLength(3); // three together, one alone, then the last batch
+    expect(waits).toEqual([1, 1]);
+  });
+
+  it("a failed batch request leaves no post behind", async () => {
+    for (let day = 1; day <= 4; day += 1) await addPost(text("45,000"), day);
+    const llm = new FakeLlm([new TransientLlmError("timeout"), "unreadable", ...Array(4).fill(answer(g5))]);
+    expect(await processPending(db, llm, {
+      categories: ["LAPTOP"], stores: new Map(), delayMs: 1, cooldownMs: 99, retry: testRetry, postsPerRequest: 4, sleep: async () => {}, log: () => {},
+    })).toMatchObject({ extracted: 4, stillPending: 0 });
+  });
+
   it("a timeout leaves only that post pending; a wrong setup stops the run", async () => {
     await addPost(text("45,000"), 1);
     await addPost(text("45,000"), 2);

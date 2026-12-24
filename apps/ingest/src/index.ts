@@ -55,6 +55,7 @@ function extract(db: Db): Promise<ProcessSummary> {
     stores: new Map(settings.telegram.channels.flatMap((c) => (c.storeName ? [[c.username.toLowerCase(), c.storeName]] : []))),
     delayMs: config.INGEST_DELAY_MS,
     cooldownMs: config.GEMINI_KEY_COOLDOWN_MS,
+    postsPerRequest: settings.postsPerRequest,
     retry: roundPolicy(settings),
   });
 }
