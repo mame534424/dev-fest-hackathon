@@ -82,6 +82,14 @@ describe("extractPost", () => {
     expect((await result as { items: { specs: object }[] }).items[0]!.specs).toEqual({ storage_gb: 1024 });
   });
 
+  it("USED needs the word in the post", async () => {
+    const condition = async (text: string) => run(text, answer({ ...hp, condition: "USED" })).result;
+    expect(await condition("HP EliteBook 840 G5 Excellent Condition 100% battery")).toMatchObject({ items: [{ condition: "UNKNOWN" }] });
+    for (const word of ["slightly used", "Used", "second hand", "ያገለገለ"]) {
+      expect(await condition(`HP EliteBook 840 G5 ${word}`)).toMatchObject({ items: [{ condition: "USED" }] });
+    }
+  });
+
   it('"new arrival" alone does not make an item NEW', async () => {
     expect(await run("New arrival HP EliteBook 840 G5", answer({ ...hp, condition: "NEW" })).result).toMatchObject({ items: [{ condition: "UNKNOWN" }] });
     expect(await run("Brand new HP EliteBook 840 G5", answer({ ...hp, condition: "NEW" })).result).toMatchObject({ items: [{ condition: "NEW" }] });
