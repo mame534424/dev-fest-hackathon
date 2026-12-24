@@ -21,6 +21,12 @@
     "db:status": "npm run db:status -w apps/api",
     "db:check": "npm run db:check -w apps/api",
     "db:seed": "npm run db:seed -w apps/api",
-    "collect": "npm run collect -w apps/ingest"
+    "collect": "npm run collect -w apps/ingest",
+    "extract": "npm run extract -w apps/ingest",
+    "extract:review": "npm run extract:review -w apps/ingest",
+    "embed": "npm run embed -w apps/ingest",
+    "search:debug": "npm run search:debug -w apps/ingest",
+    "pipeline": "npm run pipeline -w apps/ingest",
+    "ingest:watch": "npm run watch -w apps/ingest"
   }
 }
