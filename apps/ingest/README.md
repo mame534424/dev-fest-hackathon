@@ -34,7 +34,7 @@ Posts skipped while a category was off stay skipped when you turn it on.
 |---|---|
 | `npm run ingest:watch` | Runs the pipeline now and then on the interval, until stopped |
 | `npm run pipeline` | collect, extract and embed, once |
-| `npm run collect` | Saves new posts to `raw_posts`, contacts removed |
+| `npm run collect` | Saves new and edited posts to `raw_posts`, contacts removed |
 | `npm run extract` | Turns pending posts into products and listings |
 | `npm run embed` | Adds a vector to listings that have none |
 | `npm run extract:review -- 20` | Prints posts next to their listings, for checking by hand |
@@ -52,7 +52,7 @@ Every command can be run again safely.
 If Gemini's quota runs out, posts stay `PENDING` and the next run continues.
 
 ## Known limits
-- A post edited after it was collected (for example to "SOLD") is not read again, because the contract says an existing `url` adds nothing. Some shops do edit posts this way (abyssiniashop). A new "sold" post does mark the listing.
+- An edited post is read again only while it is inside `lookbackDays`.
 - A short "Sold out" reply does not name the product, so it changes nothing.
 - Prices that are only in a photo are saved as unknown.
 

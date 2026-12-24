@@ -1,5 +1,6 @@
 import type { ExtractedItem } from "./contract.ts";
 import { type Queryable, utc } from "./db.ts";
+import { saysSold } from "./grounding.ts";
 import { type NormalizedProduct, normalizeProduct } from "./normalize.ts";
 
 export interface PendingPost {
@@ -45,7 +46,7 @@ ON CONFLICT (seller_key, product_id, condition) DO UPDATE SET
   seller_claims    = COALESCE(EXCLUDED.seller_claims, listings.seller_claims),
   last_seen_at     = now()
 WHERE listings.posted_at IS NULL OR EXCLUDED.posted_at IS NULL OR EXCLUDED.posted_at >= listings.posted_at
-RETURNING (xmax = 0) AS inserted`;
+RETURNING id, (xmax = 0) AS inserted`;
 
 async function storeId(tx: Queryable, post: PendingPost, stores: StoreNames): Promise<number | null> {
   const name = post.channel && stores.get(post.channel.toLowerCase());
@@ -79,12 +80,13 @@ export interface SaveCounts {
   updated: number;
   /** The stored listing comes from a newer post, so nothing changed. */
   older: number;
+  listingIds: number[];
 }
 
 /** Saves the items of one post. Call it inside a transaction. */
 export async function saveItems(tx: Queryable, post: PendingPost, items: ExtractedItem[], stores: StoreNames): Promise<SaveCounts> {
   if (!post.seller_key) throw new Error("post has no seller_key");
-  const counts: SaveCounts = { inserted: 0, updated: 0, older: 0 };
+  const counts: SaveCounts = { inserted: 0, updated: 0, older: 0, listingIds: [] };
   const store = await storeId(tx, post, stores);
   for (const { item, product } of uniqueOffers(items)) {
     const found = await tx.query(FIND_OR_CREATE_PRODUCT, [
@@ -95,9 +97,23 @@ export async function saveItems(tx: Queryable, post: PendingPost, items: Extract
       item.condition, item.location, item.warranty, item.sold ? "SOLD" : "ACTIVE", utc(post.posted_at),
       item.sellerClaims ? JSON.stringify(item.sellerClaims) : null,
     ]);
+    if (rows.length > 0) counts.listingIds.push(rows[0].id);
     if (rows.length === 0) counts.older += 1;
     else if (rows[0].inserted) counts.inserted += 1;
     else counts.updated += 1;
   }
   return counts;
+}
+
+/**
+ * An edited post may no longer offer what it did before. Listings that came from this post and are not in
+ * `stillOffered` stop being shown: SOLD if the post says so, else UNAVAILABLE. Nothing is deleted.
+ */
+export async function retireDroppedOffers(tx: Queryable, post: PendingPost, stillOffered: number[]): Promise<number> {
+  const result = await tx.query(
+    `UPDATE listings SET availability = $2::"Availability", last_seen_at = now()
+     WHERE raw_post_id = $1 AND id <> ALL($3::int[]) AND availability IN ('ACTIVE', 'UNKNOWN')`,
+    [post.id, saysSold(post.text_redacted) ? "SOLD" : "UNAVAILABLE", stillOffered],
+  );
+  return result.rowCount ?? 0;
 }

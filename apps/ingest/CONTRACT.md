@@ -11,7 +11,7 @@ The schema is `apps/api/prisma/schema.prisma`. Only the backend owner changes it
 |---|---|
 | source | `telegram`, `jiji`, ... lowercase |
 | channel | Telegram channel username, else null |
-| url | unique. Inserting an existing url must add nothing (`ON CONFLICT (url) DO NOTHING`) |
+| url | unique. An existing url never adds a row. If the shop edited the post, `text_redacted` is updated and `status` goes back to `PENDING`; an unchanged post is left alone |
 | text_redacted | text after redaction. Never store the original text anywhere |
 | posted_at | the post's own date, or null |
 | seller_key | see "seller_key" below |
@@ -41,7 +41,7 @@ One offer of a product. Always set `seller_key`.
 | price_etb | integer ETB, or null if the post has no price. A null price never matches a budget search |
 | price_negotiable | true for "negotiable". Then price may be null |
 | condition | `NEW`, `USED`, `REFURBISHED`, `UNKNOWN` |
-| availability | `ACTIVE` when seen in a post; `SOLD` only if the post itself says sold; a missing post proves nothing |
+| availability | `ACTIVE` when seen in a post; `SOLD` only if the post itself says sold, also when it was edited to say so; `UNAVAILABLE` when an edited post no longer offers the item; a missing post proves nothing |
 | posted_at | the post date, or null. The backend labels freshness from it |
 | seller_claims | JSON of what the seller says ("battery 90%", "like new"). Kept apart from facts |
 | embedding, embedding_model | see "Embeddings" |

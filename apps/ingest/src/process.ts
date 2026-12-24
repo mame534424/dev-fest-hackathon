@@ -1,7 +1,7 @@
 import { type Db, inTransaction } from "./db.ts";
 import { type Category, extractPost } from "./extract.ts";
 import { type Llm, LlmSetupError, QuotaExhaustedError, TransientLlmError } from "./llm.ts";
-import { type PendingPost, type StoreNames, saveItems } from "./save.ts";
+import { type PendingPost, retireDroppedOffers, type StoreNames, saveItems } from "./save.ts";
 
 export interface ProcessOptions {
   categories: Category[];
@@ -21,6 +21,8 @@ export interface ProcessSummary {
   stillPending: number;
   inserted: number;
   updated: number;
+  /** Listings an edited post no longer offers. */
+  retired: number;
 }
 
 // After this many waits in a row the limit is the daily one: stop and leave the rest for the next run.
@@ -31,7 +33,7 @@ const MAX_TROUBLE_IN_A_ROW = 3;
 export async function processPending(db: Db, llm: Llm, options: ProcessOptions): Promise<ProcessSummary> {
   const { categories, stores, delayMs, cooldownMs, log = console.log } = options;
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  const summary: ProcessSummary = { extracted: 0, skipped: 0, failed: 0, stillPending: 0, inserted: 0, updated: 0 };
+  const summary: ProcessSummary = { extracted: 0, skipped: 0, failed: 0, stillPending: 0, inserted: 0, updated: 0, retired: 0 };
 
   const { rows: posts } = await db.query<PendingPost>(
     `SELECT id, source, channel, seller_key, url, text_redacted, posted_at
@@ -49,10 +51,11 @@ export async function processPending(db: Db, llm: Llm, options: ProcessOptions):
       // The listings and the post's new status are saved together, or not at all.
       const counts = await inTransaction(db, async (tx) => {
         const saved = outcome.status === "EXTRACTED" ? await saveItems(tx, post, outcome.items, stores) : null;
+        const retired = outcome.status === "FAILED" ? 0 : await retireDroppedOffers(tx, post, saved?.listingIds ?? []);
         await tx.query(`UPDATE raw_posts SET status = $2::"RawPostStatus", error = $3 WHERE id = $1`, [
           post.id, outcome.status, outcome.status === "FAILED" ? outcome.error : null,
         ]);
-        return saved;
+        return { ...saved, retired };
       });
       if (outcome.status === "EXTRACTED") summary.extracted += 1;
       if (outcome.status === "SKIPPED") summary.skipped += 1;
@@ -60,8 +63,9 @@ export async function processPending(db: Db, llm: Llm, options: ProcessOptions):
         summary.failed += 1;
         log(`${post.url}: failed: ${outcome.error.split("\n")[0]}`);
       }
-      summary.inserted += counts?.inserted ?? 0;
-      summary.updated += counts?.updated ?? 0;
+      summary.inserted += counts.inserted ?? 0;
+      summary.updated += counts.updated ?? 0;
+      summary.retired += counts.retired;
     } catch (err) {
       if (err instanceof LlmSetupError) throw err;
       if (err instanceof QuotaExhaustedError) {
@@ -86,7 +90,7 @@ export async function processPending(db: Db, llm: Llm, options: ProcessOptions):
   summary.stillPending = posts.length - summary.extracted - summary.skipped - summary.failed;
   log(
     `extract: ${summary.extracted} extracted, ${summary.skipped} skipped, ${summary.failed} failed, ${summary.stillPending} still pending; ` +
-      `listings: ${summary.inserted} new, ${summary.updated} updated`,
+      `listings: ${summary.inserted} new, ${summary.updated} updated, ${summary.retired} no longer offered`,
   );
   return summary;
 }

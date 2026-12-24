@@ -33,6 +33,10 @@ export function digitsAreInText(value: string, text: string): boolean {
   return (value.match(/\d+/g) ?? []).every((run) => runs.has(run));
 }
 
+export function saysSold(text: string): boolean {
+  return /\bsold\b|ተሽጧል|ተሸጧል|ተሸጠ/iu.test(text);
+}
+
 export function saysNew(text: string): boolean {
   return /\bnew\b|\bsealed\b|አዲስ|\baddis\b|\badis\b/iu.test(text.replace(/new\s+arrivals?/giu, ""));
 }

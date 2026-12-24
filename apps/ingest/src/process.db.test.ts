@@ -77,6 +77,35 @@ describe.skipIf(!testDatabaseUrl)("processPending with a real database", () => {
     expect(await listings()).toMatchObject([{ availability: "SOLD", price_history: null }]);
   });
 
+  const edit = (newText: string) => db.query("UPDATE raw_posts SET text_redacted = $1, status = 'PENDING'", [newText]);
+
+  it("a post edited to SOLD marks its listing SOLD", async () => {
+    await addPost(text("45,000"), 20);
+    await process(new FakeLlm([answer({ ...g5, price_etb: 45000 })]));
+    await edit(`${text("45,000")} Edit SOLD`);
+    await process(new FakeLlm([answer({ ...g5, price_etb: 45000, sold: true })]));
+    expect(await listings()).toMatchObject([{ availability: "SOLD", price_etb: 45000, price_history: null }]);
+  });
+
+  it("a post whose whole text became SOLD also marks its listing", async () => {
+    await addPost(text("45,000"), 20);
+    await process(new FakeLlm([answer({ ...g5, price_etb: 45000 })]));
+    await edit("SOLD");
+    expect(await process(new FakeLlm([notAListing]))).toMatchObject({ skipped: 1, retired: 1 });
+    expect(await listings()).toMatchObject([{ availability: "SOLD" }]);
+  });
+
+  it("an edit that changes the product hides the old listing, and a failed re-read changes nothing", async () => {
+    await addPost(text("45,000"), 20);
+    await process(new FakeLlm([answer({ ...g5, price_etb: 45000 })]));
+    await edit("junk");
+    await process(new FakeLlm(["junk", "junk"]));
+    expect(await listings()).toMatchObject([{ availability: "ACTIVE" }]);
+    await edit("HP EliteBook 840 G6 45,000");
+    await process(new FakeLlm([answer({ brand: "HP", model: "EliteBook 840 G6", price_etb: 45000 })]));
+    expect(await listings()).toMatchObject([{ availability: "UNAVAILABLE" }, { availability: "ACTIVE" }]);
+  });
+
   it("the same offer twice in one post is not a price change", async () => {
     await addPost(`${text("45,000")}, touch 48,000`, 20);
     await process(new FakeLlm([answer({ ...g5, price_etb: 45000 }, { ...g5, price_etb: 48000 })]));
