@@ -1,0 +1,108 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { parseTelegramPage, TelegramCollector } from "./telegram.ts";
+
+const fixture = readFileSync(new URL("../../fixtures/telegram-page.html", import.meta.url), "utf8");
+
+describe("parseTelegramPage", () => {
+  const page = parseTelegramPage(fixture, "Test_Shop");
+
+  it("reads text, link, date and seller key, and skips photo-only posts", () => {
+    expect(page.posts.map((p) => p.sourceAdId)).toEqual(["101", "103"]);
+    expect(page.posts[0]).toMatchObject({
+      source: "telegram",
+      channel: "Test_Shop",
+      url: "https://t.me/Test_Shop/101",
+      sellerKey: "telegram:test_shop",
+      postedAt: new Date("2026-12-20T10:00:00Z"),
+    });
+  });
+  it("keeps line breaks and does not repeat the text of album posts", () => {
+    expect(page.posts[0]?.text).toBe("HP EliteBook 840 G5\n16GB RAM, 256GB SSD\nPrice 45,000 birr\n@test_seller");
+  });
+  it("ignores the quoted post in a reply", () => {
+    expect(page.posts[1]?.text).toBe("ተሽጧል SOLD");
+  });
+  it("reports the oldest post for paging, and nothing for an empty page", () => {
+    expect(page).toMatchObject({ oldestId: 101, oldestDate: new Date("2026-12-20T10:00:00Z") });
+    expect(parseTelegramPage("<html></html>", "x_shop")).toEqual({ posts: [], oldestId: null, oldestDate: null });
+  });
+});
+
+const now = new Date("2026-12-24T00:00:00Z");
+const post = (channel: string, id: number, daysAgo: number) => `
+  <div class="tgme_widget_message" data-post="${channel}/${id}"><div class="tgme_widget_message_text js-message_text">Laptop ${id}</div>
+  <a class="tgme_widget_message_date"><time datetime="${new Date(now.getTime() - daysAgo * 86_400_000).toISOString()}"></time></a></div>`;
+
+function setup(responses: Record<string, string | number | (() => Response)>, options: Partial<{ lookbackDays: number; maxPages: number; channels: string[] }> = {}) {
+  const requested: string[] = [];
+  const waits: number[] = [];
+  const logs: string[] = [];
+  const collector = new TelegramCollector({
+    channels: ["shop_a"], lookbackDays: 30, maxPages: 10, delayMs: 4000, ...options,
+    now: () => now,
+    sleep: async (ms) => void waits.push(ms),
+    log: (m) => logs.push(m),
+    fetch: (async (url: string) => {
+      const key = url.replace("https://t.me/s/", "");
+      requested.push(key);
+      const r = responses[key] ?? "";
+      if (typeof r === "function") return r();
+      return typeof r === "number" ? new Response("", { status: r }) : new Response(r);
+    }) as typeof fetch,
+  });
+  return { collector, requested, waits, logs };
+}
+const ids = async (c: TelegramCollector) => (await c.collect()).map((p) => Number(p.sourceAdId)).sort((a, b) => a - b);
+
+describe("TelegramCollector", () => {
+  it("pages back until the look-back limit, waiting between requests", async () => {
+    const t = setup({
+      shop_a: post("shop_a", 30, 1) + post("shop_a", 31, 0),
+      "shop_a?before=30": post("shop_a", 20, 40) + post("shop_a", 21, 10),
+      "shop_a?before=20": post("shop_a", 10, 60),
+    });
+    expect(await ids(t.collector)).toEqual([21, 30, 31]);
+    expect(t.requested).toEqual(["shop_a", "shop_a?before=30"]);
+    expect(t.waits).toEqual([4000]);
+  });
+  it("a longer look-back reads further", async () => {
+    const t = setup(
+      { shop_a: post("shop_a", 30, 1), "shop_a?before=30": post("shop_a", 20, 40), "shop_a?before=20": "" },
+      { lookbackDays: 90 },
+    );
+    expect(await ids(t.collector)).toEqual([20, 30]);
+  });
+  it("stops at the page cap and says so", async () => {
+    const t = setup({ shop_a: post("shop_a", 30, 1), "shop_a?before=30": post("shop_a", 20, 2) }, { maxPages: 2 });
+    expect(await ids(t.collector)).toEqual([20, 30]);
+    expect(t.logs.join()).toContain("maxPagesPerChannel");
+  });
+  it("stops when the site keeps returning the same page", async () => {
+    const same = post("shop_a", 30, 1);
+    const t = setup({ shop_a: same, "shop_a?before=30": same });
+    expect(await ids(t.collector)).toEqual([30]);
+    expect(t.requested).toHaveLength(2);
+  });
+  it("one failing channel does not stop the next, and earlier pages are kept", async () => {
+    const t = setup(
+      { shop_a: post("shop_a", 30, 1), "shop_a?before=30": 503, shop_b: 404, shop_c: post("shop_c", 5, 1), "shop_c?before=5": "" },
+      { channels: ["shop_a", "shop_b", "shop_c"] },
+    );
+    expect(await ids(t.collector)).toEqual([5, 30]);
+    expect(t.requested.filter((r) => r === "shop_a?before=30")).toHaveLength(2); // retried once
+    expect(t.requested.filter((r) => r === "shop_b")).toHaveLength(1);
+  });
+  it("reports a channel without a public preview", async () => {
+    const t = setup({
+      shop_a: () => Object.defineProperty(new Response("<html></html>"), "url", { value: "https://t.me/shop_a" }),
+    });
+    expect(await ids(t.collector)).toEqual([]);
+    expect(t.logs.join()).toContain("no public web preview");
+  });
+  it("logs the newest post date, so a dead channel is easy to spot", async () => {
+    const t = setup({ shop_a: post("shop_a", 30, 400) });
+    expect(await ids(t.collector)).toEqual([]);
+    expect(t.logs.join()).toContain("0 posts from the last 30 days, newest post 2025-11-19");
+  });
+});

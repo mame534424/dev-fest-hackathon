@@ -1,0 +1,43 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { collectAll } from "./collect.ts";
+import type { CollectedPost, Collector } from "./contract.ts";
+import type { Db } from "./db.ts";
+import { createTestDb, testDatabaseUrl } from "./testDb.ts";
+
+const phone = "09" + "1".repeat(8);
+const post = (id: number, text: string): CollectedPost => ({
+  source: "telegram", channel: "shop_a", url: `https://t.me/shop_a/${id}`, text,
+  postedAt: new Date("2026-12-20T21:30:00Z"), sellerKey: "telegram:shop_a", sourceAdId: String(id),
+});
+const source = (posts: CollectedPost[]): Collector => ({ source: "telegram", collect: async () => posts });
+const broken: Collector = { source: "broken", collect: async () => { throw new Error("site down"); } };
+
+describe.skipIf(!testDatabaseUrl)("collectAll with a real database", () => {
+  let db: Db;
+  let drop: () => Promise<void>;
+  beforeAll(async () => ({ db, drop } = await createTestDb()));
+  afterAll(() => drop());
+
+  it("stores redacted posts, survives a failing source, and adds nothing the second time", async () => {
+    const quiet = () => {};
+    const good = source([post(1, `HP 840 45,000 call ${phone} @shop_owner`), post(2, "Dell 7490")]);
+    expect(await collectAll(db, [broken, good], quiet)).toEqual({ collected: 2, added: 2, failed: 0 });
+    expect(await collectAll(db, [good], quiet)).toEqual({ collected: 2, added: 0, failed: 0 });
+
+    const { rows } = await db.query("SELECT text_redacted, status, posted_at FROM raw_posts ORDER BY id");
+    expect(rows).toHaveLength(2);
+    expect(rows[0].text_redacted).toBe("HP 840 45,000 call [contact removed] [contact removed]");
+    expect(rows[0].status).toBe("PENDING");
+  });
+
+  it("stores dates as UTC whatever the machine's time zone", async () => {
+    const { rows } = await db.query("SELECT posted_at::text AS raw, posted_at FROM raw_posts LIMIT 1");
+    expect(rows[0].raw).toBe("2026-12-20 21:30:00");
+    expect(rows[0].posted_at).toEqual(new Date("2026-12-20T21:30:00Z"));
+  });
+
+  it("keeps going when one post is invalid", async () => {
+    const result = await collectAll(db, [source([{ ...post(3, "x"), url: "nope" }, post(4, "Lenovo T480")])], () => {});
+    expect(result).toEqual({ collected: 2, added: 1, failed: 1 });
+  });
+});
