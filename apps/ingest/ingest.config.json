@@ -1,9 +1,17 @@
 {
   "scrapeEveryHours": 6,
-  "lookbackDays": 30,
-  "maxPagesPerChannel": 50,
+  "lookbackDays": 90,
+  "maxPagesPerChannel": 150,
   "categories": ["LAPTOP"],
   "telegram": {
-    "channels": [{ "username": "Dagicomputers", "storeName": null }]
+    "channels": [
+      { "username": "Dagicomputers", "storeName": null },
+      { "username": "computers4w", "storeName": null },
+      { "username": "BKComputers", "storeName": null },
+      { "username": "dagilaptop", "storeName": null },
+      { "username": "abyssiniashop", "storeName": null },
+      { "username": "natComputers", "storeName": null },
+      { "username": "Infinity_Computer", "storeName": null }
+    ]
   }
 }
