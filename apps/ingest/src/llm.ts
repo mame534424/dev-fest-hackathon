@@ -115,6 +115,8 @@ export interface GeminiOptions {
 
 export class GeminiLlm implements Llm {
   readonly embedModel: string;
+  /** Tokens used by generateJson() so far. */
+  readonly tokens = { input: 0, output: 0 };
   readonly #options: GeminiOptions;
   // Gemini counts its limits per model, so a used-up extraction quota must not stop the embeddings.
   readonly #extractPool: KeyPool;
@@ -145,6 +147,8 @@ export class GeminiLlm implements Llm {
         config: { systemInstruction: system, temperature, responseMimeType: "application/json", responseJsonSchema: schema },
       }),
     );
+    this.tokens.input += response.usageMetadata?.promptTokenCount ?? 0;
+    this.tokens.output += (response.usageMetadata?.candidatesTokenCount ?? 0) + (response.usageMetadata?.thoughtsTokenCount ?? 0);
     return response.text ?? "";
   }
 
