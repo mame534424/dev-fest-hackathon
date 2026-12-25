@@ -55,6 +55,15 @@ export interface EmbedSummary {
 }
 
 /**
+ * Forgets every vector, so that embedMissing() makes them all again: needed when the text sent to the model
+ * changes but the model's name does not. If a quota stops that, the next normal run does the rest.
+ */
+export async function clearEmbeddings(db: Db): Promise<number> {
+  const result = await db.query("UPDATE listings SET embedding = NULL, embedding_model = NULL WHERE embedding IS NOT NULL OR embedding_model IS NOT NULL");
+  return result.rowCount ?? 0;
+}
+
+/**
  * Embeds listings that have no vector, or one from another model. Batches that fail are tried again in later
  * rounds, in smaller batches and at last one by one, so one bad listing can't block the others.
  * Whatever is left keeps a null vector for the next run.

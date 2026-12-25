@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Db } from "./db.ts";
-import { buildEmbeddingText, embedMissing } from "./embed.ts";
+import { buildEmbeddingText, clearEmbeddings, embedMissing } from "./embed.ts";
 import { answer, FakeLlm, testRetry } from "./fakeLlm.ts";
 import { BadRequestError, LlmSetupError, QuotaExhaustedError, TransientLlmError } from "./llm.ts";
 import { processPending } from "./process.ts";
@@ -46,6 +46,20 @@ describe.skipIf(!testDatabaseUrl)("embedMissing with a real database", () => {
   });
 
   const clear = () => db.query("UPDATE listings SET embedding = NULL, embedding_model = NULL");
+
+  it("makes every vector again after clearing, and a quota stop is finished by the next run", async () => {
+    const llm = new FakeLlm();
+    await embedMissing(db, llm, quiet);
+    expect(await clearEmbeddings(db)).toBe(3);
+    const embed = llm.embed.bind(llm);
+    let calls = 0;
+    llm.embed = async (texts, role) => {
+      if ((calls += 1) === 2) throw new QuotaExhaustedError("limit", { daily: true });
+      return embed(texts, role);
+    };
+    expect(await embedMissing(db, llm, { ...quiet, batchSize: 2 })).toMatchObject({ embedded: 2, missing: 1 });
+    expect(await embedMissing(db, llm, quiet)).toEqual({ embedded: 1, missing: 0, missingReason: null });
+  });
 
   it("tries a failed batch again in smaller ones, so one bad listing does not block the others", async () => {
     for (const error of [new TransientLlmError("Gemini HTTP 500"), new BadRequestError("bad text")]) {

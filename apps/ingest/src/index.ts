@@ -4,7 +4,7 @@ import { type CollectSummary, collectAll } from "./collect.ts";
 import { ConfigError, geminiOptions, loadConfig } from "./config.ts";
 import { createDb, type Db } from "./db.ts";
 import { printReview, printSearch } from "./debug.ts";
-import { type EmbedSummary, embedMissing } from "./embed.ts";
+import { clearEmbeddings, type EmbedSummary, embedMissing } from "./embed.ts";
 import { GeminiLlm } from "./llm.ts";
 import { type ProcessSummary, processPending, type RoundPolicy } from "./process.ts";
 import { repeat } from "./schedule.ts";
@@ -68,6 +68,16 @@ function embed(db: Db): Promise<EmbedSummary> {
   });
 }
 
+/** `embed` fills in what is missing, `embed --all` makes every vector again. */
+async function embedCommand(db: Db, args: string[]): Promise<void> {
+  if (args.some((a) => a !== "--all")) throw new Error(`unknown option ${args.join(" ")}, only --all is possible`);
+  if (args.length > 0) {
+    gemini(); // fail before clearing if the keys are missing
+    console.log(`embed: cleared ${await clearEmbeddings(db)} vectors`);
+  }
+  await embed(db);
+}
+
 async function pipeline(db: Db): Promise<void> {
   gemini(); // fail before scraping if the keys are missing
   const collected = await collect(db);
@@ -93,7 +103,7 @@ async function watch(db: Db): Promise<void> {
 const commands: Record<string, (db: Db, args: string[]) => Promise<unknown>> = {
   collect,
   extract,
-  embed,
+  embed: embedCommand,
   pipeline,
   watch,
   review: (db, args) => printReview(db, Number(args[0]) || 20),
