@@ -30,6 +30,7 @@ For browser-only development without Telegram, set `DEV_AUTH_BYPASS=true` in `.e
 | `npm run build` | Production build of both apps |
 | `npm run db:migrate` / `db:status` / `db:check` | Apply migrations / show status / verify tables |
 | `npm run chat -- "laptop for coding"` | Talk to the assistant from the terminal (`--conversation <id>` to continue, `--api live` to go through the deployed API) |
+| `npm run eval:chat` | Task 12 Amharic eval: 21 messages through the real chat, Gemini and database; report in `apps/api/eval/reports/` (`-- --only <case ids>`, `-- --delay <ms>`) |
 | `npm run search -- "gaming laptop" --max 90000` | Try the listing search from the terminal (flags: `--category --min --max --condition --ram --storage --brand --include-unstated --limit --offset --json`) |
 | `npm run llm:models` | List the Gemini models your keys can call (fill in `GEMINI_*_MODEL`) |
 | `npm run llm:ping` | Check Gemini works. `-- --full` also tests JSON, tools and embeddings; `-- --demo-bad-key` shows key rotation |

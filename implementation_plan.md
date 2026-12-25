@@ -290,11 +290,42 @@ INGEST_DELAY_MS=4000                # stay under free-tier RPM
   - The thread code moved to `apps/web/lib/thread.ts`.
 - **Checked:** 11 API tests (real in-memory Postgres; making either query ignore the owner makes a test fail) and 6 web tests. In headless Chrome with the real database and Gemini, 16 of 16 checks passed: chat, close, reopen, open from History, all messages and cards back, continue in the same conversation (6 messages, still one), a second user sees nothing and gets 404 for the first user's id, and outside Telegram.
 
-### Task 12: Amharic check (~1.5h)
+### Task 12: Amharic check (~1.5h) [DONE, branch feat/amharic-eval]
 - **Objective:** measured Amharic support.
 - **Guidance:** `npm run eval:chat` runs 20 messages (Amharic script, Latin-letter Amharic, mixed, "negotiable", non-electronics, hidden instruction) through the real `/chat` service. Improve prompts; record pass/fail in `AI_LOG.md`.
 - **Tests:** the eval script; save its output.
 - **Demo:** eval summary plus a live Amharic chat in Telegram.
+- **Built:**
+  - `src/eval/chatEval.ts`: 19 cases, 21 messages. They cover Amharic script, Amharic numbers ("ሰማንያ ሺህ", "80 ሺ"), Amharic brand names ("ሌኖቮ", "ኤችፒ"), Latin-letter Amharic, mixed language, negotiable, non-electronics, two hidden instructions, a two-message follow-up ("ከዚህ የረከሰ አለ?") and an English control.
+  - Automatic checks on every message:
+    - reply script;
+    - no letters of another script;
+    - asks or searches as expected;
+    - `budget_max` exactly the user's number, with no `budget_min` added;
+    - brand, RAM and category of every search;
+    - every card at or under the budget;
+    - a minimum or exact card count;
+    - patterns the reply must or must not contain (no prompt leak).
+  - The checks are unit-tested.
+  - `src/scripts/eval-chat.ts` (`npm run eval:chat [-- --only id1,id2 --delay ms]`) runs the cases through the real chat service, Gemini and `DATABASE_URL`, as Telegram user 900000001. It records every tool call and the filters each search ran, and writes `apps/api/eval/reports/chat-eval-<time>.md` and `.json`. It stops after 2 errors in a row.
+  - Fixes from the runs (AI_LOG 16 to 21):
+    - Latin-letter Amharic is answered in Ethiopic script.
+    - A negotiable request gets an honest answer.
+    - A text-only answer after a successful search is asked again with only `present_listings` allowed.
+    - Letters of other scripts trigger one rewrite, then the broken words are removed.
+    - A brand in Ethiopic letters is refused by the tool schema.
+- **Results (Prisma database, 449 listings, `gemini-3.5-flash-lite`):**
+
+  | Run | Passed | What changed before it |
+  |---|---|---|
+  | 1 (baseline) | 20/21, but a native speaker found garbled Latin-letter Amharic and stray letters the checks missed | none |
+  | 2 | 18/21 | Latin-letter Amharic gets Ethiopic replies; negotiable rule; stricter checks (stray letters, negotiable) |
+  | 3 | 21/21 | text-only answer after a search is sent back for cards |
+  | 4 | 19/21 | stray-letter rewrite (the failures were Arabic letters in card reasons) |
+  | 5 (final) | **21/21** | broken words removed after one rewrite, also in reasons |
+
+  The final run used 41 model calls, about 9 s per message. There was one more run, which lost the database connection (DNS) after 12 messages; it is kept in the reports folder.
+- **Not verified:** a live Amharic chat inside Telegram on a phone after these changes. The spelling and naturalness of the Amharic text and of `apps/web/lib/i18n.ts` still need a native speaker's review. Results vary between runs, because the model is not deterministic.
 
 ### Task 13: Compare (~2h)
 - **Objective:** paste 2-3 adverts or pick listings and get a decision.
