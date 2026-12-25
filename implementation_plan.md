@@ -277,11 +277,18 @@ INGEST_DELAY_MS=4000                # stay under free-tier RPM
 
 > **Checkpoint, Friday 08:00:** tasks 5 to 10.
 
-### Task 11: History (~1h)
+### Task 11: History (~1h) [DONE, branch feat/history]
 - **Objective:** users reopen past chats.
 - **Guidance:** `GET /history` lists the user's conversations (first message, date); `GET /history/:id` returns messages plus cards. History tab; opening a conversation continues it.
 - **Tests:** user A never sees user B's conversations; 404 for another user's id.
 - **Demo:** chat, close, reopen, continue from History.
+- **Built:**
+  - `GET /history?limit=20&offset=0` returns `{conversations: [{id, title, lastMessage, messageCount, createdAt, updatedAt}], total}`, most recently used first, only conversations that have messages. The title is the first thing the user wrote, shortened to 80 characters.
+  - `GET /history/:id` returns `{id, createdAt, updatedAt, messages: [{id, role, text, cards, createdAt}]}`, up to 200 messages. Card facts are re-read from the database; a listing that has sold since is kept and marked `available: false`.
+  - Both need the Telegram login and are scoped to the caller. Another user's id answers 404, exactly like a missing one. Limit: 60 requests per user per minute; a bad id or paging gives 400.
+  - Mini App: a History tab that reloads each time it is opened. Each item shows the title, the last message, "Today 11:32" / "Yesterday" / a date, and the message count. Tapping one opens it in Chat with a "continuing an earlier chat" note, and the next message continues the same conversation on the server. Old cards whose listing has sold are dimmed and marked "No longer available". Outside Telegram it explains that it needs Telegram.
+  - The thread code moved to `apps/web/lib/thread.ts`.
+- **Checked:** 11 API tests (real in-memory Postgres; making either query ignore the owner makes a test fail) and 6 web tests. In headless Chrome with the real database and Gemini, 16 of 16 checks passed: chat, close, reopen, open from History, all messages and cards back, continue in the same conversation (6 messages, still one), a second user sees nothing and gets 404 for the first user's id, and outside Telegram.
 
 ### Task 12: Amharic check (~1.5h)
 - **Objective:** measured Amharic support.

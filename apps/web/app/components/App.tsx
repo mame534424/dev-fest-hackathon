@@ -2,14 +2,17 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "../../lib/api";
+import { getConversation, HistoryError } from "../../lib/history";
 import { defaultLang, type Lang, STRINGS } from "../../lib/i18n";
 import type { ListingCard } from "../../lib/listings";
 import { getWebApp, isInsideTelegram, openExternal, telegramLanguage } from "../../lib/telegram";
+import { type Thread, threadFromHistory } from "../../lib/thread";
 import { BrowseView } from "./BrowseView";
 import { ChatView } from "./ChatView";
 import { DetailsSheet } from "./DetailsSheet";
+import { HistoryView } from "./HistoryView";
 
-type Tab = "chat" | "browse";
+type Tab = "chat" | "browse" | "history";
 const LANG_KEY = "ui-lang";
 
 export function App() {
@@ -18,6 +21,9 @@ export function App() {
   const [inside, setInside] = useState(true); // assume Telegram until checked, so nothing flashes
   const [name, setName] = useState<string | null>(null);
   const [details, setDetails] = useState<{ card: ListingCard; reason?: string | undefined } | null>(null);
+  const [incoming, setIncoming] = useState<{ nonce: number; thread: Thread } | null>(null);
+  const [opening, setOpening] = useState<number | null>(null);
+  const [openError, setOpenError] = useState<string | null>(null);
   const t = STRINGS[lang];
 
   // Browser-only setup after the first render: Telegram, language, who is logged in.
@@ -58,6 +64,25 @@ export function App() {
     }
   };
 
+  /** Opens a past conversation in the Chat tab; the next message continues it. */
+  const openConversation = useCallback(
+    async (conversationId: number) => {
+      setOpening(conversationId);
+      setOpenError(null);
+      try {
+        const conversation = await getConversation(conversationId);
+        setIncoming({ nonce: Date.now(), thread: threadFromHistory(conversation) });
+        setTab("chat");
+      } catch (err) {
+        const kind = err instanceof HistoryError ? err.kind : "server";
+        setOpenError(kind === "not_found" ? t.chatNotFound : kind === "login" ? t.historyNeedsTelegram : t.historyFailed);
+      } finally {
+        setOpening(null);
+      }
+    },
+    [t],
+  );
+
   const openDetails = useCallback((card: ListingCard, reason?: string) => setDetails({ card, reason }), []);
   const closeDetails = useCallback(() => setDetails(null), []);
   const tabClass = (active: boolean) =>
@@ -86,14 +111,45 @@ export function App() {
         <button type="button" role="tab" aria-selected={tab === "browse"} className={tabClass(tab === "browse")} onClick={() => setTab("browse")} data-testid="tab-browse">
           {t.tabBrowse}
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "history"}
+          className={tabClass(tab === "history")}
+          onClick={() => {
+            setOpenError(null);
+            setTab("history");
+          }}
+          data-testid="tab-history"
+        >
+          {t.tabHistory}
+        </button>
       </nav>
 
       {/* Both stay mounted so switching tabs keeps the chat and the filters as they were. */}
       <main className={`min-h-0 flex-1 flex-col ${tab === "chat" ? "flex" : "hidden"}`} role="tabpanel">
-        <ChatView t={t} insideTelegram={inside} onDetails={openDetails} onOpenPost={openExternal} onOpenBrowse={() => setTab("browse")} />
+        <ChatView
+          t={t}
+          insideTelegram={inside}
+          incoming={incoming}
+          onDetails={openDetails}
+          onOpenPost={openExternal}
+          onOpenBrowse={() => setTab("browse")}
+        />
       </main>
       <main className={`min-h-0 flex-1 flex-col ${tab === "browse" ? "flex" : "hidden"}`} role="tabpanel">
         <BrowseView t={t} onDetails={openDetails} onOpenPost={openExternal} />
+      </main>
+      <main className={`min-h-0 flex-1 flex-col ${tab === "history" ? "flex" : "hidden"}`} role="tabpanel">
+        <HistoryView
+          t={t}
+          lang={lang}
+          active={tab === "history"}
+          insideTelegram={inside}
+          opening={opening}
+          openError={openError}
+          onOpen={(id) => void openConversation(id)}
+        />
       </main>
 
       {details && <DetailsSheet card={details.card} reason={details.reason} t={t} lang={lang} onClose={closeDetails} onOpenPost={openExternal} />}

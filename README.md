@@ -111,3 +111,14 @@ Send the returned `conversationId` with the next message to continue. Gemini (`G
 - If Gemini fails or is out of quota, the reply says so and `suggestBrowse` is `true`.
 
 Quick test without the Mini App: `npm run chat -- "I need a laptop"`, then `npm run chat -- "90k" --conversation <id>`. Add `--api live` to test the deployed API.
+
+## History (`GET /history`, `GET /history/:id`)
+
+Both need the Telegram login and only return the caller's own conversations (another user's id is a 404).
+
+```bash
+curl -H "Authorization: tma <initData>" "$API/history?limit=20&offset=0"
+curl -H "Authorization: tma <initData>" "$API/history/12"
+```
+
+In the Mini App, the History tab lists past chats; tapping one reopens it in Chat, and the next message continues the same conversation.

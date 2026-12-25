@@ -3,6 +3,7 @@ import { createHmac } from "node:crypto";
 import type { AppDeps } from "./app.ts";
 import type { StoredUser, UserStore } from "./db/userStore.ts";
 import type { ChatService } from "./chat/chatService.ts";
+import type { HistoryService } from "./chat/historyService.ts";
 import type { SearchResult, SearchService } from "./search/searchListings.ts";
 
 export const TEST_BOT_TOKEN = "123456789:TEST_token_for_unit_tests_only_0123456789";
@@ -72,11 +73,22 @@ export const unusedChat: ChatService = async () => {
   throw new Error("chat was not expected in this test");
 };
 
+/** A history that must not be reached; tests of other routes do not use it. */
+export const unusedHistory: HistoryService = {
+  list: async () => {
+    throw new Error("history was not expected in this test");
+  },
+  get: async () => {
+    throw new Error("history was not expected in this test");
+  },
+};
+
 export function testDeps(
   overrides: Partial<AppDeps["config"]> = {},
   userStore: UserStore = fakeUserStore(),
   search: SearchService = emptySearch,
   chat: ChatService = unusedChat,
+  history: HistoryService = unusedHistory,
 ): AppDeps {
   return {
     config: {
@@ -90,5 +102,6 @@ export function testDeps(
     userStore,
     search,
     chat,
+    history,
   };
 }
