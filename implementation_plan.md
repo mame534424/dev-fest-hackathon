@@ -255,11 +255,25 @@ INGEST_DELAY_MS=4000                # stay under free-tier RPM
 - **Decisions:** blocking looser searches within one reply in code (not only in the prompt); the model may turn on "include unstated specs" only after the user agreed; 5 messages per user per minute; `q` stays on `GET /listings`.
 - **Checked:** 81 new tests (scripted fake Gemini, real in-memory Postgres); breaking 6 guards on purpose made tests fail each time. Live with real Gemini (`gemini-3.5-flash-lite`) and the database the deployed app uses (448 listings): 19 of 19 scenario checks passed after three prompt fixes found by the live run (it asked two questions at once; it answered in Amharic to English; it widened "around 60k" to 55,000-65,000). See AI_LOG.md.
 
-### Task 10: Chat UI with cards, and Browse tab (~3h)
+### Task 10: Chat UI with cards, and Browse tab (~3h) [DONE, branch feat/web-chat-ui]
 - **Objective:** a first-time user completes the journey in Telegram.
 - **Guidance:** chat thread, typing indicator, cards inside messages (name, key specs, price, condition, store if known, date, freshness badge, reason, unknowns, link). Links via Telegram `openLink`. Details sheet with full specs and seller questions. Browse tab with category and max-price filters on `/listings`. Telegram theme colors, mobile first.
 - **Tests:** component test that null fields render "unknown"; manual run in Telegram on a phone.
 - **Demo:** full conversation on a real phone; hand it to someone outside the team.
+- **Built (`apps/web/`):**
+  - Two tabs, both kept mounted so neither loses its state.
+  - **Chat:** example prompts when the thread is empty, a typing indicator (it changes to "Still working on it…" after 8 seconds), and cards inside the reply with the AI's reason.
+    - A failed message gets Retry. Outside Telegram it says chat needs Telegram, and there is an "Open Browse" button when `suggestBrowse` is set.
+    - "New chat". The thread survives a reload within the session (sessionStorage).
+  - **Browse:** category, max price, RAM, an optional "what for?" text, "Show more", and "Include them" for listings that don't state their RAM. Outside Telegram the text is dropped with a notice and the filters still work.
+  - **Card:** name, freshness badge, price, key specs, condition, location, shop, age and source.
+    - "Not stated: ..." for missing essential specs, so each missing fact is said only once.
+    - The reason (chat only) sits apart from the facts, with a note that reasons are written by AI.
+    - "Details" and "Open post". Telegram links open inside Telegram, other sites via `openLink`.
+  - **Details sheet:** every usual spec, with "not stated" where missing. Price, condition, location, warranty, shop, post date, last seen and source. "The seller says" (marked as not checked), questions to ask the seller (built from what the advert leaves out, no AI), and a disclaimer. Closes with Telegram's back button, Escape or ✕.
+  - Telegram theme colours (light and dark). English and Amharic interface text, chosen from the Telegram language, with a toggle. Every text is in `lib/i18n.ts`.
+  - The chat prompt now says seller claims must be marked as claims in reasons.
+- **Checked:** 30 web tests (formatting rules, rendered card and sheet; every missing fact shows as "not stated"; advert text is escaped). In headless Chrome at phone size against the real database and Gemini, 31 of 31 checks passed: inside Telegram (English, light), Amharic and dark theme, and outside Telegram.
 
 > **Checkpoint, Friday 08:00:** tasks 5 to 10.
 

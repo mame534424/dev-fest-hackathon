@@ -14,12 +14,12 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <head>
         {/* Telegram's official Mini App script: provides window.Telegram.WebApp.initData. */}
         <Script src="https://telegram.org/js/telegram-web-app.js" strategy="beforeInteractive" />
       </head>
-      <body className="min-h-dvh bg-white text-neutral-900 antialiased">{children}</body>
+      <body className="bg-bg text-fg antialiased">{children}</body>
     </html>
   );
 }
