@@ -28,6 +28,12 @@ export async function saveRawPost(db: Queryable, post: CollectedPost): Promise<"
   return result.rows[0].inserted ? "added" : "edited";
 }
 
+/** The texts already saved from one source, by url. */
+export async function savedTexts(db: Queryable, source: string): Promise<Map<string, string>> {
+  const { rows } = await db.query("SELECT url, text_redacted FROM raw_posts WHERE source = $1", [source]);
+  return new Map(rows.map((r) => [r.url, r.text_redacted]));
+}
+
 /** Runs every collector and saves the posts. One failing source or post never stops the rest. */
 export async function collectAll(db: Queryable, collectors: Collector[], log = console.log): Promise<CollectSummary> {
   const summary: CollectSummary = { collected: 0, added: 0, edited: 0, failed: 0, incomplete: [] };

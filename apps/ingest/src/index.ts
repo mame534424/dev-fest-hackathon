@@ -1,6 +1,6 @@
 // Entry point: npm run <command> from the repo root. See README.md.
 import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
-import { type CollectSummary, collectAll } from "./collect.ts";
+import { type CollectSummary, collectAll, savedTexts } from "./collect.ts";
 import { ConfigError, geminiOptions, loadConfig } from "./config.ts";
 import { createDb, type Db } from "./db.ts";
 import { printReview, printSearch } from "./debug.ts";
@@ -9,6 +9,9 @@ import { GeminiLlm } from "./llm.ts";
 import { type ProcessSummary, processPending, type RoundPolicy } from "./process.ts";
 import { repeat } from "./schedule.ts";
 import { loadSettings, type Settings } from "./settings.ts";
+import { AddiyonCollector } from "./sources/addiyon.ts";
+import { DagiComputersCollector } from "./sources/dagicomputers.ts";
+import { FoyatCollector } from "./sources/foyat.ts";
 import { TelegramCollector } from "./sources/telegram.ts";
 import { summaryLine } from "./summary.ts";
 
@@ -27,6 +30,14 @@ const gemini = () =>
 // Settings are read again on every run, so channels can be changed while `watch` is running.
 function collect(db: Db): Promise<CollectSummary> {
   const settings = loadSettings();
+  const { addiyon, dagicomputers, foyat } = settings.sites;
+  const site = {
+    lookbackDays: settings.lookbackDays,
+    delayMs: config.INGEST_DELAY_MS,
+    fetchAttempts: settings.retry.fetchAttempts,
+    maxWaitMs: settings.retry.maxWaitSeconds * 1000,
+    sellerKeySalt: config.SELLER_KEY_SALT,
+  };
   return collectAll(db, [
     new TelegramCollector({
       channels: settings.telegram.channels.map((c) => c.username),
@@ -37,6 +48,9 @@ function collect(db: Db): Promise<CollectSummary> {
       secondTryMs: settings.retry.firstWaitSeconds * 1000,
       maxWaitMs: settings.retry.maxWaitSeconds * 1000,
     }),
+    ...(dagicomputers ? [new DagiComputersCollector({ ...site, ...dagicomputers })] : []),
+    ...(foyat ? [new FoyatCollector({ ...site, ...foyat })] : []),
+    ...(addiyon ? [new AddiyonCollector({ ...site, ...addiyon, savedTexts: () => savedTexts(db, "addiyon") })] : []),
   ]);
 }
 
