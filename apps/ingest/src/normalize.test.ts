@@ -55,6 +55,13 @@ describe("identityKey", () => {
     expect(normalizeProduct({ category: "LAPTOP", brand, model: name, specs: {} }).model).toBe(expected);
   });
 
+  it("drops a graphics card from the model name", () => {
+    const model = (name: string) => normalizeProduct({ category: "LAPTOP", brand: "MSI", model: name, specs: {} }).model;
+    expect(model("Vector GP78 HX RTX 4080")).toBe(model("Vector GP78 HX"));
+    expect(model("TUF F15 NVIDIA GeForce RTX 3070 Ti GAMING")).toBe("TUF F15");
+    expect(model("Raider GE76")).toBe("Raider GE76");
+  });
+
   it("keeps a series that was given as the brand", () => {
     const named = (brand: string, name: string | null) => normalizeProduct({ category: "LAPTOP", brand, model: name, specs: {} });
     expect(named("Alienware", "m16 R1")).toMatchObject({ brand: "Dell", model: "Alienware M16 R1" });

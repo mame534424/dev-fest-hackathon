@@ -64,6 +64,7 @@ function normalizeLaptopModel(brand: string | null, model: string): string {
     .replace(/\b\d{2}(?:\.\d)?\s*-?\s*(?:inch(?:es)?|in)\b/g, " ")
     .replace(/\b(\d{3,4})\s*-?\s*g\s*(\d{1,2})\b/g, "$1 g$2") // 840g5, 840-G5
     .replace(/\bgen(?:eration)?\s*(\d{1,2})\b/g, "gen $1").replace(/\b(\d{1,2})(?:st|nd|rd|th)\s+gen(?:eration)?\b/g, "gen $1")
+    .replace(/\b(?:nvidia )?(?:geforce )?(?:rtx|gtx)\s*\d{3,4}(?:\s*ti)?\b/g, " ") // "TUF F15 RTX 3060": a spec, not the name
     .replace(/\s+/g, " ").trim();
   // "TUF F15 Gaming" is advertising; "Pavilion Gaming" and "IdeaPad Gaming" are lines of their own.
   if (!/\b(?:pavilion|ideapad)\b/.test(m)) m = m.replace(/\s+gaming$/, "");
