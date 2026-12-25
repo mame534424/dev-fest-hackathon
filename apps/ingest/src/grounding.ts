@@ -42,15 +42,15 @@ export function wordsAreInText(value: string, text: string): boolean {
 }
 
 export function saysSold(text: string): boolean {
-  return /\bsold\b|ተሽጧል|ተሸጧል|ተሸጠ/iu.test(text);
+  return /\bsold\b|ተሽጧል|ተሸጧል|ተሽጣል|ተሽጠዋል|ተሸጠ/iu.test(text);
 }
 
 export function saysUsed(text: string): boolean {
-  return /\bused\b|\bsecond[ -]?hand\b|\bpre-?owned\b|ያገለገለ|ዩዝድ/iu.test(text);
+  return /\bu[sz]ed\b|\bsecond[ -]?hand\b|\bpre-?owned\b|ያገለገለ|ዩዝድ/iu.test(text);
 }
 
 export function saysNew(text: string): boolean {
-  return /\bnew\b|\bsealed\b|አዲስ|\baddis\b|\badis\b/iu.test(text.replace(/new\s+arrivals?/giu, ""));
+  return /\bnew\b|\bsealed\b|\bpacked\b|አዲስ|\baddis\b|\badis\b/iu.test(text.replace(/new\s+arrivals?/giu, ""));
 }
 
 /** True when the text names a laptop processor: "i5", "Ryzen 7", "Ultra 7", "M5Pro". */

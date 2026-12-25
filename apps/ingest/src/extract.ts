@@ -33,7 +33,7 @@ const modelItemSchema = z.strictObject({
   seller_claims: z.array(z.string().trim().max(200)).max(10),
 });
 type ModelItem = z.infer<typeof modelItemSchema>;
-const modelResultSchema = z.strictObject({ is_listing: z.boolean(), items: z.array(modelItemSchema).max(40) });
+const modelResultSchema = z.strictObject({ is_listing: z.boolean(), items: z.array(modelItemSchema).max(80) });
 const batchResultSchema = z.strictObject({ results: z.array(modelResultSchema.extend({ id: z.number().int() })) });
 
 // Gemini refuses a schema with length limits on nested lists ("too many states for serving"), so those
@@ -154,6 +154,8 @@ function findProblems(item: ModelItem, source: string): string[] {
     const range = PLAUSIBLE.ramGb[item.category];
     if (item.ram_gb < range.min || item.ram_gb > range.max) problems.push(`ram_gb: ${item.ram_gb} is not believable`);
   }
+  // "Battery 90%" is its health, not its size.
+  if (item.battery_mah !== null && item.battery_mah < 500) problems.push(`battery_mah: ${item.battery_mah} is not a size in mAh`);
   if (item.model && !digitsAreInText(item.model, source)) problems.push(`model: "${item.model}" has numbers the advert does not have`);
   return problems;
 }
@@ -174,6 +176,8 @@ function onlyStatedSpecs(item: ModelItem, source: string): ModelItem {
     cpu: item.cpu && digitsAreInText(item.cpu, source) ? item.cpu : null,
     gpu: item.gpu && digitsAreInText(item.gpu, source) ? item.gpu : null,
     screen_in: item.screen_in !== null && sizeIsInText(item.screen_in, source) ? item.screen_in : null,
+    camera_mp: item.camera_mp !== null && sizeIsInText(item.camera_mp, source) ? item.camera_mp : null,
+    battery_mah: item.battery_mah !== null && sizeIsInText(item.battery_mah, source) ? item.battery_mah : null,
   };
 }
 

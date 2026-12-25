@@ -20,6 +20,30 @@ it("sends Gemini a schema without list limits, which it refuses, but still check
   expect(result).toMatchObject({ status: "FAILED", error: expect.stringContaining("seller_claims") });
 });
 
+describe("phones", () => {
+  const phone = (item: object) => ({ category: "PHONE", brand: "Samsung", model: "Galaxy A17 5G", ...item });
+  const read = (text: string, ...answers: object[]) => extractPost(new FakeLlm(answers), text, ["LAPTOP", "PHONE"]);
+
+  it("reads a price list with dots in the prices and no brand", async () => {
+    const result = await read("A17 5G:128gb/4ram:35.000\nA17 5G:256gb/8ram:55,000birr", answer(
+      phone({ ram_gb: 4, storage_gb: 128, price_etb: 35000 }), phone({ ram_gb: 8, storage_gb: 256, price_etb: 55000 }),
+    ));
+    expect(result).toMatchObject({ items: [{ priceEtb: 35000, specs: { ram_gb: 4, storage_gb: 128 } }, { priceEtb: 55000 }] });
+  });
+  it("drops a camera and battery size the advert doesn't give", async () => {
+    const result = await read("Samsung A17 5G 128gb, Battery:5000mAh", answer(phone({ storage_gb: 128, battery_mah: 5000, camera_mp: 50 })));
+    expect(result).toMatchObject({ items: [{ specs: { storage_gb: 128, battery_mah: 5000 } }] });
+    expect(JSON.stringify(result)).not.toContain("camera_mp");
+  });
+  it("asks again when battery health is given as its size", async () => {
+    const text = "Galaxy A17 5G battery 90%";
+    expect(await read(text, answer(phone({ battery_mah: 90 })), answer(phone({})))).toMatchObject({ items: [{ specs: {} }] });
+  });
+  it.each([["New Packed", "NEW"], ["Uzed Phone", "USED"]])("%s is %s", async (words, condition) => {
+    expect(await read(`Galaxy A17 5G ${words}`, answer(phone({ condition })))).toMatchObject({ items: [{ condition }] });
+  });
+});
+
 describe("extractPost", () => {
   it("returns a single item, with missing specs left out", async () => {
     const { result } = run(hpText, answer({ ...hp, cpu: "i5-8350U", ram_gb: 16, storage_gb: 256, condition: "USED", price_etb: 45000, seller_claims: ["battery 90%"] }));
