@@ -73,12 +73,12 @@ describe("asking before searching", () => {
     expect((await messagesOf(reply.conversationId)).map((m) => m.role)).toEqual(["USER", "ASSISTANT"]);
   });
 
-  it("gives the model the system prompt, the three tools and the user's message", async () => {
+  it("gives the model the system prompt, the tools and the user's message", async () => {
     const t = chatWith([say("ok")]);
     await t.chat({ userId: alice, message: "  hello  " });
     const input = t.inputs[0]!;
     expect(input.system).toMatch(/Never state a price, spec/);
-    expect(input.tools?.map((tool) => tool.name)).toEqual(["search_listings", "get_listing", "present_listings"]);
+    expect(input.tools?.map((tool) => tool.name)).toEqual(["search_listings", "get_listing", "compare_listings", "present_listings"]);
     expect(input.toolChoice).toBe("auto");
     expect(input.messages).toEqual([{ role: "user", text: "hello" }]);
   });
@@ -528,5 +528,114 @@ describe("conversations", () => {
     const t = chatWith([say("ok")]);
     await t.chat({ userId: alice, conversationId: conv.id, message: "and that one?" });
     expect((t.inputs[0]!.messages[1] as { text: string }).text).toContain("HP ZBook (no longer available)");
+  });
+});
+
+// Last in the file: it adds listings that earlier tests do not expect.
+describe("comparing listings (Task 13)", () => {
+  type Compared = { id: number; available: boolean; not_stated: string[]; price_etb: unknown; condition: unknown; specs: Record<string, unknown> };
+  const compareResult = (t: ReturnType<typeof chatWith>, step: number) => t.toolResultsBefore(step)[0]!.result as { listings: Compared[]; error?: string; problems?: string[] };
+
+  it("returns the database facts of listings already shown, names what is not stated, and shows them as cards", async () => {
+    const r1 = await chatWith([
+      call("search_listings", { category: "laptop", budget_max: 50000 }),
+      present("Options.", [{ listing_id: id["lenovo"]!, reason: "a" }, { listing_id: id["hp"]!, reason: "b" }]),
+    ]).chat({ userId: alice, message: "laptop under 50k" });
+
+    const t = chatWith([
+      call("compare_listings", { listing_ids: [id["lenovo"]!, id["hp"]!] }),
+      present("For programming the HP is better: 16 GB RAM against 8 GB. The Lenovo's storage is unknown.", [
+        { listing_id: id["hp"]!, reason: "more RAM" },
+        { listing_id: id["lenovo"]!, reason: "cheaper" },
+      ]),
+    ]);
+    const reply = await t.chat({ userId: alice, conversationId: r1.conversationId, message: "compare the Lenovo and the HP" });
+
+    const { listings } = compareResult(t, 1);
+    expect(listings.map((l) => l.id)).toEqual([id["lenovo"], id["hp"]]);
+    expect(listings[0]).toMatchObject({ price_etb: 40000, available: true, specs: { ram_gb: 8 } });
+    // What the advert does not say is named, not filled in.
+    expect(listings[0]!.not_stated).toEqual(["cpu", "storage_gb", "gpu", "screen_in"]);
+    expect(listings[0]!.specs).toEqual({ ram_gb: 8, cpu: "not stated", storage_gb: "not stated", gpu: "not stated", screen_in: "not stated" });
+    expect(listings[1]!.not_stated).toEqual(["cpu", "gpu", "screen_in"]);
+    expect(reply.cards.map((c) => c.id)).toEqual([id["hp"], id["lenovo"]]);
+  });
+
+  it("marks an unstated price and condition as not stated", async () => {
+    const vague = await db.add({ brand: "Toshiba", model: "Satellite", price: null, condition: "UNKNOWN", daysAgo: null, specs: { ram_gb: 4 } });
+    const t = chatWith([
+      call("search_listings", { brand: "toshiba" }),
+      call("compare_listings", { listing_ids: [vague, id["hp"]!] }),
+      present("ok", [{ listing_id: id["hp"]!, reason: "r" }]),
+    ]);
+    // The HP is known from an earlier card in this conversation.
+    const conv = await store().createConversation(alice);
+    await db.sql.query(`INSERT INTO messages (conversation_id, role, content, cards, created_at) VALUES ($1, 'USER', 'hi', NULL, now()), ($1, 'ASSISTANT', 'see', $2::jsonb, now())`, [
+      conv.id,
+      JSON.stringify([{ listing_id: id["hp"], reason: "r" }]),
+    ]);
+    await t.chat({ userId: alice, conversationId: conv.id, message: "compare the Toshiba with the HP" });
+
+    const toshiba = compareResult(t, 2).listings[0]!;
+    expect(toshiba).toMatchObject({ price_etb: "not stated", condition: "not stated" });
+    expect(toshiba.not_stated).toEqual(["price_etb", "condition", "cpu", "storage_gb", "gpu", "screen_in", "posted_date"]);
+  });
+
+  it("says a listing has sold and never shows it as a card", async () => {
+    const conv = await store().createConversation(alice);
+    await db.sql.query(`INSERT INTO messages (conversation_id, role, content, cards, created_at) VALUES ($1, 'USER', 'hi', NULL, now()), ($1, 'ASSISTANT', 'see', $2::jsonb, now())`, [
+      conv.id,
+      JSON.stringify([{ listing_id: id["sold"], reason: "r" }, { listing_id: id["dell"], reason: "r" }]),
+    ]);
+    const t = chatWith([
+      call("compare_listings", { listing_ids: [id["sold"]!, id["dell"]!] }),
+      present("The ZBook has sold; the Dell is still offered.", [{ listing_id: id["sold"]!, reason: "r" }, { listing_id: id["dell"]!, reason: "r" }]),
+    ]);
+    const reply = await t.chat({ userId: alice, conversationId: conv.id, message: "compare them" });
+    expect(compareResult(t, 1).listings.map((l) => l.available)).toEqual([false, true]);
+    expect(reply.cards.map((c) => c.id)).toEqual([id["dell"]]);
+  });
+
+  it("refuses fewer than 2 or more than 5 listings, or the same one twice", async () => {
+    const all = Object.values(id);
+    const t = chatWith([
+      calls(
+        { name: "compare_listings", args: { listing_ids: [id["hp"]!] } },
+        { name: "compare_listings", args: { listing_ids: all.slice(0, 6) } },
+        { name: "compare_listings", args: { listing_ids: [id["hp"]!, id["hp"]!] } },
+      ),
+      present("ok", []),
+    ]);
+    await t.chat({ userId: alice, message: "compare" });
+    const [tooFew, tooMany, twice] = t.toolResultsBefore(1).map((r) => (r.result as { problems: string[] }).problems.join(" "));
+    expect(tooFew).toMatch(/at least 2/);
+    expect(tooMany).toMatch(/at most 5/);
+    expect(twice).toMatch(/only once/);
+  });
+
+  it("after a comparison, a text-only answer is asked again so the compared listings show as cards", async () => {
+    const conv = await store().createConversation(alice);
+    await db.sql.query(`INSERT INTO messages (conversation_id, role, content, cards, created_at) VALUES ($1, 'USER', 'hi', NULL, now()), ($1, 'ASSISTANT', 'see', $2::jsonb, now())`, [
+      conv.id,
+      JSON.stringify([{ listing_id: id["hp"], reason: "r" }, { listing_id: id["dell"], reason: "r" }]),
+    ]);
+    const t = chatWith([
+      call("compare_listings", { listing_ids: [id["hp"]!, id["dell"]!] }),
+      say("The Dell has more storage."),
+      present("The Dell has more storage.", [{ listing_id: id["dell"]!, reason: "512 GB" }, { listing_id: id["hp"]!, reason: "cheaper" }]),
+    ]);
+    const reply = await t.chat({ userId: alice, conversationId: conv.id, message: "compare them" });
+    expect(t.inputs[2]!.toolChoice).toEqual({ only: ["present_listings"] });
+    expect(reply.cards.map((c) => c.id)).toEqual([id["dell"], id["hp"]]);
+  });
+
+  it("refuses a listing this conversation has not seen", async () => {
+    const t = chatWith([
+      call("search_listings", { category: "laptop", budget_max: 50000 }),
+      call("compare_listings", { listing_ids: [id["hp"]!, id["mac"]!] }),
+      present("ok", []), present("ok", []),
+    ]);
+    await t.chat({ userId: alice, message: "compare the HP and the MacBook" });
+    expect(compareResult(t, 2).error).toMatch(new RegExp(`${id["mac"]} have not appeared`));
   });
 });

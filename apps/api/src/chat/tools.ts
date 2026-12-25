@@ -5,7 +5,7 @@ import { type SearchFilters, searchFiltersSchema } from "../search/filters.ts";
 import type { ListingCard } from "../search/listingCard.ts";
 import type { SearchResult } from "../search/searchListings.ts";
 
-// The three tools the chat model can call, what their arguments look like, and how results are
+// The four tools the chat model can call, what their arguments look like, and how results are
 // shown to the model. The model never sees seller identities: results are built from ListingCard,
 // which has none.
 
@@ -59,6 +59,18 @@ export const getListingArgs = z.object({
   listing_id: z.number().int().positive().describe("The id of a listing from an earlier search or card in this conversation."),
 });
 
+export const MIN_COMPARE = 2;
+export const MAX_COMPARE = 5;
+
+export const compareListingsArgs = z.object({
+  listing_ids: z
+    .array(z.number().int().positive())
+    .min(MIN_COMPARE, `Compare at least ${MIN_COMPARE} listings.`)
+    .max(MAX_COMPARE, `Compare at most ${MAX_COMPARE} listings.`)
+    .refine((ids) => new Set(ids).size === ids.length, "Each listing only once.")
+    .describe(`Ids of ${MIN_COMPARE} to ${MAX_COMPARE} listings from earlier cards or results in this conversation.`),
+});
+
 export const presentListingsArgs = z.object({
   message: z
     .string()
@@ -88,13 +100,18 @@ export const TOOLS: ToolDeclaration[] = [
     parameters: getListingArgs,
   },
   {
+    name: "compare_listings",
+    description: `Side-by-side facts of ${MIN_COMPARE} to ${MAX_COMPARE} listings already returned in this conversation, with what each advert does not state.`,
+    parameters: compareListingsArgs,
+  },
+  {
     name: "present_listings",
     description: "Finish your reply: your message plus up to 5 listings to show as cards. Call it once, last.",
     parameters: presentListingsArgs,
   },
 ];
 
-export type ToolName = "search_listings" | "get_listing" | "present_listings";
+export type ToolName = "search_listings" | "get_listing" | "compare_listings" | "present_listings";
 
 /** Gemini may send null for an optional field. Treat it as "not given". */
 export function dropNulls(args: Record<string, unknown>): Record<string, unknown> {
@@ -132,6 +149,25 @@ export function listingForModel(card: ListingCard): Record<string, unknown> {
   if (card.sellerClaims) out["seller_says"] = card.sellerClaims;
   if (card.similarity !== null) out["match"] = card.similarity;
   return out;
+}
+
+/** The specs a full advert of each kind states (same list as extraction, apps/ingest/src/extract.ts). */
+const KEY_SPECS: Record<ListingCard["category"], string[]> = {
+  LAPTOP: ["cpu", "ram_gb", "storage_gb", "gpu", "screen_in"],
+  PHONE: ["ram_gb", "storage_gb", "camera_mp", "battery_mah"],
+  TV: ["screen_in", "resolution", "smart"],
+};
+/** Every spec name above, to tell specs apart from other gaps (price, condition, date). */
+export const KEY_SPEC_NAMES: Record<string, true> = Object.fromEntries(Object.values(KEY_SPECS).flat().map((k) => [k, true]));
+
+/** What the advert does not state: the model must call these unknown, not guess them. */
+export function notStated(card: ListingCard): string[] {
+  const missing: string[] = [];
+  if (card.priceEtb === null) missing.push("price_etb");
+  if (card.condition === "UNKNOWN") missing.push("condition");
+  for (const key of KEY_SPECS[card.category]) if (!(key in card.specs)) missing.push(key);
+  if (card.freshness.ageDays === null) missing.push("posted_date");
+  return missing;
 }
 
 export function searchResultForModel(result: SearchResult, filters: SearchFilters): Record<string, unknown> {
