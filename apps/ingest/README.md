@@ -21,7 +21,7 @@ npm run db:migrate                   # backend owner's migrations, on your own d
 | Setting | Meaning |
 |---|---|
 | `telegram.channels` | Public channels. `username` can be a name, `@name` or `https://t.me/name`. Set `storeName` only when the channel clearly is a business, else `null` |
-| `sites.addiyon` | addiyon.com. `maxListings`: newest laptops looked at in one run. Each new one is a page to read and a post for Gemini |
+| `sites.addiyon` | addiyon.com. `maxListings`: newest adverts looked at in one run, for laptops and for phones each. Each new one is a page to read and a post for Gemini |
 | `sites.foyat` | foyat.com, off: see "Websites". `maxPages`: list pages to read, about 24 laptops each |
 | `sites.dagicomputers` | dagicomputers.com, off: see "Websites". `telegramChannel`: the shop's own channel |
 | `scrapeEveryHours` | Time between scrapes for `npm run ingest:watch` (0.25 to 168) |
@@ -60,7 +60,7 @@ Every command can be run again safely.
 
 | Site | What is read | Limits |
 |---|---|---|
-| Addiyon | The newest laptops of the category, then each new advert's page: price, specs, condition, area, date. An advert is read again only when its price in the list changed | An advert that is taken down stays as it was |
+| Addiyon | The newest adverts of the laptop category, and of the phone category when `PHONE` is in `categories`, then each new advert's page: price, specs, condition, area, date. An advert is read again only when its price in the list changed | An advert that is taken down stays as it was |
 | Foyat | The list pages only: name, price, area. The adverts' own pages have a bot check, so they are not read | Switched off. Its `robots.txt` bans many AI crawlers and its adverts have a bot check, so we leave the site alone unless it agrees |
 | Dagi Computers | Product pages changed inside `lookbackDays` | Switched off. The site answered our reader with a bot check on 25 December. The same shop's Telegram channel is read instead. To switch it on, add `"dagicomputers": { "telegramChannel": "dagilaptop" }` to `sites`, with the shop's agreement |
 
@@ -84,7 +84,7 @@ A run recovers by itself; nobody has to start it again or clean up. The numbers 
 
 ## Known limits
 - An edited post is read again only while it is inside `lookbackDays`.
-- A short "Sold out" reply does not name the product, so it changes nothing.
+- A short "sold" reply marks everything in the post it answers as sold, also when that post is a price list. A sold message that is not a reply changes nothing.
 - Prices that are only in a photo are saved as unknown.
 - Gemini's free tier allows 500 requests a day for `gemini-3.5-flash-lite`, about one per post. It resets at midnight Pacific time (11:00 in Addis Ababa in winter). A first run over more posts than that needs a second run the next day.
 

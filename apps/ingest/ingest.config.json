@@ -2,7 +2,7 @@
   "scrapeEveryHours": 6,
   "lookbackDays": 90,
   "maxPagesPerChannel": 150,
-  "categories": ["LAPTOP"],
+  "categories": ["LAPTOP", "PHONE"],
   "postsPerRequest": 5,
   "retry": {
     "rounds": 3,
@@ -21,7 +21,8 @@
   "telegram": {
     "channels": [
       { "username": "dagilaptop", "storeName": null },
-      { "username": "natComputers", "storeName": null }
+      { "username": "natComputers", "storeName": null },
+      { "username": "yawkalmobile", "storeName": null }
     ]
   }
 }
