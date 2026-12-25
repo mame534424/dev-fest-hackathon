@@ -16,17 +16,28 @@ export interface ListingCardViewProps {
   card: ListingCard;
   t: Strings;
   reason?: string | undefined;
+  /** False for an old card (History) whose listing has sold or gone. Undefined: available. */
+  available?: boolean | undefined;
   onDetails: (card: ListingCard, reason?: string) => void;
   onOpenPost: (url: string) => void;
 }
 
-export function ListingCardView({ card, t, reason, onDetails, onOpenPost }: ListingCardViewProps) {
+export function ListingCardView({ card, t, reason, available, onDetails, onOpenPost }: ListingCardViewProps) {
   const specs = keySpecsLine(card, t);
   const missing = missingSpecs(card, t);
   const where = [conditionText(card.condition, t), card.location, card.store?.name].filter(Boolean).join(" · ");
 
   return (
-    <article className="rounded-xl border border-line bg-section p-3 shadow-sm" data-testid="listing-card" data-listing-id={card.id}>
+    <article
+      className={`rounded-xl border border-line bg-section p-3 shadow-sm ${available === false ? "opacity-60" : ""}`}
+      data-testid="listing-card"
+      data-listing-id={card.id}
+    >
+      {available === false && (
+        <p className="mb-1.5 inline-block rounded-full bg-rose-500/15 px-2 py-0.5 text-[11px] font-medium text-rose-600" data-testid="unavailable">
+          {t.noLongerAvailable}
+        </p>
+      )}
       <div className="flex items-start justify-between gap-2">
         <h3 className="text-[15px] leading-snug font-semibold">{card.title}</h3>
         <span

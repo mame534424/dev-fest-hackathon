@@ -1,54 +1,17 @@
 "use client";
 
 import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
-import { ChatError, type ChatCard, MAX_MESSAGE_LENGTH, sendChat } from "../../lib/chat";
+import { ChatError, MAX_MESSAGE_LENGTH, sendChat } from "../../lib/chat";
 import type { Strings } from "../../lib/i18n";
 import type { ListingCard } from "../../lib/listings";
 import { tapFeedback } from "../../lib/telegram";
+import { EMPTY_THREAD, loadThread, saveThread, type Thread, type UserMessage } from "../../lib/thread";
 import { ListingCardView } from "./ListingCardView";
 
-// The chat thread. The conversation lives on the server; this keeps a copy of the thread for the
-// current session (sessionStorage), so a reload of the Mini App does not lose it.
+// The chat thread. The conversation lives on the server; lib/thread.ts keeps a copy for the session.
 
-interface UserMessage {
-  id: string;
-  role: "user";
-  text: string;
-  status: "sending" | "sent" | "failed";
-  error?: string;
-}
-interface AssistantMessage {
-  id: string;
-  role: "assistant";
-  text: string;
-  cards: ChatCard[];
-  suggestBrowse: boolean;
-}
-type Message = UserMessage | AssistantMessage;
-
-interface Thread {
-  conversationId: number | null;
-  messages: Message[];
-}
-
-const STORAGE_KEY = "chat-thread:v1";
 const SLOW_MS = 8000;
 const newId = () => Math.random().toString(36).slice(2);
-
-function loadThread(): Thread {
-  try {
-    const raw = sessionStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Thread;
-      // A message that was being sent when the page closed did not get an answer.
-      const messages = parsed.messages.map((m) => (m.role === "user" && m.status === "sending" ? { ...m, status: "failed" as const } : m));
-      return { conversationId: parsed.conversationId ?? null, messages };
-    }
-  } catch {
-    // Unreadable copy: start fresh.
-  }
-  return { conversationId: null, messages: [] };
-}
 
 export interface ChatViewProps {
   t: Strings;
@@ -56,10 +19,12 @@ export interface ChatViewProps {
   onDetails: (card: ListingCard, reason?: string) => void;
   onOpenPost: (url: string) => void;
   onOpenBrowse: () => void;
+  /** A conversation opened from History. A new `nonce` replaces the thread on screen. */
+  incoming?: { nonce: number; thread: Thread } | null;
 }
 
-export function ChatView({ t, insideTelegram, onDetails, onOpenPost, onOpenBrowse }: ChatViewProps) {
-  const [thread, setThread] = useState<Thread>({ conversationId: null, messages: [] });
+export function ChatView({ t, insideTelegram, onDetails, onOpenPost, onOpenBrowse, incoming }: ChatViewProps) {
+  const [thread, setThread] = useState<Thread>(EMPTY_THREAD);
   const [restored, setRestored] = useState(false);
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState(false);
@@ -69,19 +34,20 @@ export function ChatView({ t, insideTelegram, onDetails, onOpenPost, onOpenBrows
 
   // Restore after the first render (sessionStorage does not exist on the server).
   useEffect(() => {
-    const saved = loadThread();
-    setThread(saved);
+    setThread(loadThread(window.sessionStorage));
     setRestored(true);
   }, []);
 
   useEffect(() => {
-    if (!restored) return;
-    try {
-      sessionStorage.setItem(STORAGE_KEY, JSON.stringify(thread));
-    } catch {
-      // Storage full or blocked: the thread still works, it just is not kept on reload.
-    }
+    if (restored) saveThread(window.sessionStorage, thread);
   }, [thread, restored]);
+
+  // A conversation opened from History replaces what is on screen; the next message continues it.
+  useEffect(() => {
+    if (!incoming) return;
+    setThread(incoming.thread);
+    setDraft("");
+  }, [incoming]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -121,6 +87,7 @@ export function ChatView({ t, insideTelegram, onDetails, onOpenPost, onOpenBrows
       try {
         const reply = await sendChat({ message: text, conversationId });
         setThread((prev) => ({
+          ...prev,
           conversationId: reply.conversationId,
           messages: [
             ...prev.messages.map((m) => (m.id === messageId && m.role === "user" ? { ...m, status: "sent" as const, error: undefined } : m)),
@@ -130,6 +97,7 @@ export function ChatView({ t, insideTelegram, onDetails, onOpenPost, onOpenBrows
       } catch (err) {
         const notFound = err instanceof ChatError && err.kind === "not_found";
         setThread((prev) => ({
+          ...prev,
           // The server no longer knows this conversation: the retry starts a new one.
           conversationId: notFound ? null : prev.conversationId,
           messages: prev.messages.map((m) => (m.id === messageId && m.role === "user" ? { ...m, status: "failed" as const, error: errorText(err) } : m)),
@@ -170,7 +138,7 @@ export function ChatView({ t, insideTelegram, onDetails, onOpenPost, onOpenBrows
 
   const startOver = () => {
     if (pending) return;
-    setThread({ conversationId: null, messages: [] });
+    setThread(EMPTY_THREAD);
     inputRef.current?.focus();
   };
 
@@ -182,6 +150,12 @@ export function ChatView({ t, insideTelegram, onDetails, onOpenPost, onOpenBrows
         {!insideTelegram && (
           <p className="mb-3 rounded-lg bg-amber-500/15 px-3 py-2 text-[13px]" data-testid="chat-outside-telegram">
             {t.chatNeedsTelegram}
+          </p>
+        )}
+
+        {thread.fromHistory && !empty && (
+          <p className="mb-3 rounded-lg bg-surface px-3 py-2 text-[12px] text-hint" data-testid="continuing">
+            {t.continuing}
           </p>
         )}
 
@@ -227,7 +201,15 @@ export function ChatView({ t, insideTelegram, onDetails, onOpenPost, onOpenBrows
                 {m.cards.length > 0 && (
                   <div className="flex w-full flex-col gap-2" data-testid="msg-cards">
                     {m.cards.map((card) => (
-                      <ListingCardView key={card.id} card={card} reason={card.reason} t={t} onDetails={onDetails} onOpenPost={onOpenPost} />
+                      <ListingCardView
+                        key={card.id}
+                        card={card}
+                        reason={card.reason}
+                        available={card.available}
+                        t={t}
+                        onDetails={onDetails}
+                        onOpenPost={onOpenPost}
+                      />
                     ))}
                     <p className="text-[11px] text-hint">{t.aiNote}</p>
                   </div>

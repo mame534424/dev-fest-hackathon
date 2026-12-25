@@ -1,11 +1,13 @@
 import cors from "cors";
 import express, { type Express, type RequestHandler } from "express";
 import type { ChatService } from "./chat/chatService.ts";
+import type { HistoryService } from "./chat/historyService.ts";
 import type { Config } from "./config.ts";
 import type { UserStore } from "./db/userStore.ts";
 import { requireTelegramUser } from "./middleware/requireTelegramUser.ts";
 import { healthRouter } from "./routes/health.ts";
 import { createChatRouter } from "./routes/chat.ts";
+import { createHistoryRouter } from "./routes/history.ts";
 import { createListingsRouter } from "./routes/listings.ts";
 import { createMeRouter } from "./routes/me.ts";
 import type { SearchService } from "./search/searchListings.ts";
@@ -20,6 +22,8 @@ export interface AppDeps {
   search: SearchService;
   /** Answers POST /chat. */
   chat: ChatService;
+  /** Answers GET /history and GET /history/:id. */
+  history: HistoryService;
   /** Handles POST /telegram/webhook. Only set when BOT_MODE=webhook. */
   telegramWebhook?: RequestHandler;
 }
@@ -27,7 +31,7 @@ export interface AppDeps {
 // Builds the Express app without starting a server or touching the database,
 // so tests can use it directly with supertest.
 export function createApp(deps: AppDeps): Express {
-  const { config, userStore, search, chat, telegramWebhook } = deps;
+  const { config, userStore, search, chat, history, telegramWebhook } = deps;
   const app = express();
   app.disable("x-powered-by");
 
@@ -52,6 +56,7 @@ export function createApp(deps: AppDeps): Express {
   app.use(createMeRouter(auth));
   app.use(createListingsRouter({ search, auth }));
   app.use(createChatRouter({ chat, auth }));
+  app.use(createHistoryRouter({ history, auth }));
   if (telegramWebhook) app.post("/telegram/webhook", telegramWebhook);
 
   app.use((_req, res) => {
