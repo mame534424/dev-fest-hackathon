@@ -3,6 +3,7 @@
   "lookbackDays": 90,
   "maxPagesPerChannel": 150,
   "categories": ["LAPTOP"],
+  "postsPerRequest": 5,
   "retry": {
     "rounds": 3,
     "firstWaitSeconds": 30,
