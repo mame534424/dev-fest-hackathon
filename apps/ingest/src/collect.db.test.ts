@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { collectAll } from "./collect.ts";
+import { collectAll, savedTexts } from "./collect.ts";
 import type { CollectedPost, Collector } from "./contract.ts";
 import type { Db } from "./db.ts";
 import { createTestDb, testDatabaseUrl } from "./testDb.ts";
@@ -43,6 +43,11 @@ describe.skipIf(!testDatabaseUrl)("collectAll with a real database", () => {
     expect(await collectAll(db, [edited], () => {})).toEqual({ collected: 1, added: 0, edited: 0, failed: 0, incomplete: [] });
     const { rows } = await db.query("SELECT text_redacted, status FROM raw_posts WHERE url LIKE '%/2'");
     expect(rows).toEqual([{ text_redacted: "Dell 7490 SOLD", status: "PENDING" }]);
+  });
+
+  it("gives back the saved texts of one source", async () => {
+    expect((await savedTexts(db, "telegram")).get("https://t.me/shop_a/2")).toBe("Dell 7490 SOLD");
+    expect((await savedTexts(db, "addiyon")).size).toBe(0);
   });
 
   it("stops when the database is gone instead of failing every post", async () => {
