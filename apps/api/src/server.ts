@@ -1,9 +1,16 @@
 import { webhookCallback } from "grammy";
+import { createGeminiProvider } from "./ai/index.ts";
 import { createApp } from "./app.ts";
 import { createBot, setMenuButton } from "./bot/bot.ts";
 import { type Config, ConfigError, loadConfig } from "./config.ts";
 import { createPrismaClient } from "./db/client.ts";
+import { createChatStore } from "./chat/chatStore.ts";
+import { createChatService } from "./chat/chatService.ts";
+import { createHistoryService } from "./chat/historyService.ts";
+import { createPrismaDatabase, createPrismaSql } from "./db/sql.ts";
 import { createPrismaUserStore } from "./db/userStore.ts";
+import { createListingReader } from "./search/listingReader.ts";
+import { createSearchService } from "./search/searchListings.ts";
 
 function loadConfigOrExit(): Config {
   try {
@@ -26,9 +33,33 @@ const bot =
     ? createBot({ token: config.BOT_TOKEN, miniAppUrl: config.MINI_APP_URL })
     : undefined;
 
+// Questions are embedded with the chat keys, using the same model the listings were embedded with.
+// Without keys or a model the search still works; it orders by newest post.
+const llm = createGeminiProvider(config, "chat");
+const search = createSearchService({
+  sql: createPrismaSql(prisma),
+  // The fake listings of `npm run db:seed` must never reach real users.
+  excludeSeed: config.NODE_ENV === "production",
+  embedModel: config.GEMINI_EMBED_MODEL,
+  embedQuery: llm && config.GEMINI_EMBED_MODEL ? async (text) => (await llm.embed([text], { role: "query" }))[0] ?? [] : undefined,
+});
+
+const chatStore = createChatStore(createPrismaDatabase(prisma));
+const listingReader = createListingReader({ sql: createPrismaSql(prisma), excludeSeed: config.NODE_ENV === "production" });
+const chat = createChatService({
+  llm: config.GEMINI_CHAT_MODEL ? llm : undefined,
+  search,
+  store: chatStore,
+  cards: listingReader,
+});
+const history = createHistoryService({ store: chatStore, cards: listingReader });
+
 const app = createApp({
   config,
   userStore: createPrismaUserStore(prisma),
+  search,
+  chat,
+  history,
   telegramWebhook:
     bot && config.BOT_MODE === "webhook"
       ? webhookCallback(bot, "express", { secretToken: config.TELEGRAM_WEBHOOK_SECRET })

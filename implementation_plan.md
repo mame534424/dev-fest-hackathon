@@ -202,7 +202,7 @@ INGEST_DELAY_MS=4000                # stay under free-tier RPM
 - **HNSW index: not created, on purpose.** At a few thousand rows an exact scan is fast and always correct, while an approximate index combined with filters can return fewer rows than asked for. Revisit only if the table grows past about 10,000 rows.
 - **Checked on the test database:** 106 of 106 listings have a 768-dimension vector under `gemini-embedding-2`, made with the document framing.
 
-### Task 8: Search service and `GET /listings` (~2h)
+### Task 8: Search service and `GET /listings` (~2h) [DONE, branch feat/api-search]
 - **Objective:** one tested search for chat and browse.
 - **Guidance:** `searchListings({category, budget_min, budget_max, condition[], min_ram_gb, min_storage_gb, brand, query}, limit)`. SQL filters first, availability ACTIVE or UNKNOWN, non-null price when a budget is set. With a query, embed it with `provider.embed([query], {role: "query"})` and rank by `0.8·similarity + 0.2·freshness`, using cosine distance and only rows whose `embedding_model` equals `GEMINI_EMBED_MODEL`. Without embeddings, sort by freshness. `freshnessLabel(postedAt)`: 0-7 recent, 8-30 confirm price, >30 possibly outdated, none unknown. `GET /listings` public, Zod-validated. Cards never include `seller_key`; the link is the raw post's `url`.
 - **What the first real data shows (test database, 25 Dec, 106 listings):**
@@ -223,25 +223,72 @@ INGEST_DELAY_MS=4000                # stay under free-tier RPM
   - No HNSW index (see Task 7).
 - **Tests (seeded test DB):** nothing over budget; similarity never overrides filters; works with null embeddings; freshness boundaries correct (7, 8, 30 and 31 days); `SOLD` and `UNAVAILABLE` excluded; `UNKNOWN` condition passes a condition filter; a listing with a different `embedding_model` is not ranked by similarity; no `seller_key` in the response; bad input gives 400.
 - **Demo:** `curl "/listings?category=laptop&budget_max=90000"` returns cards with labels. Test budgets must be realistic for this data: below 43,500 nothing matches, which is a good check of the "nothing found" path.
-### Task 9: `/chat` with Gemini tools (~3h)
+- **Built (`apps/api/src/search/`, `routes/listings.ts`):**
+  - `filters.ts`: one Zod schema for every search input, for the route now and the chat tool in Task 9. `condition` can only be NEW, USED or REFURBISHED (UNKNOWN means "not stated", so nobody asks for it). `limit` is at most 50, `offset` at most 1000.
+  - `searchListings.ts`: the filters are applied in SQL with typed placeholders, so a value is never pasted into the SQL. Every filter decision above is implemented as written. With a question, the 300 closest matching listings are ranked in code. A question that cannot be embedded (no keys, quota, timeout, wrong size) falls back to newest-first and says why in `meta.rankingNote`; a bug is not hidden.
+  - `ranking.ts`: relevance is stretched to 0..1 across the candidates before `0.8·relevance + 0.2·freshness`, because raw similarities differ by hundredths and would otherwise let freshness decide. Listings without a usable vector come after all embedded ones, newest first.
+  - `listingCard.ts`: the only shape a listing leaves the backend in. No `seller_key`, post text, embedding or price history.
+  - `meta` in every response: `ranking` (`semantic` or `freshness`), `rankingNote`, `conditionNotStated` (how many matches do not state a condition), `hiddenBySpecUnknown` (how many were left out because they do not state RAM or storage). `include_unstated_specs=true` lets those through, only on the person's request.
+  - Seed rows are left out when `NODE_ENV=production`.
+  - `npm run search -- "<question>" --max 90000 --ram 16 ...` tries the search from the terminal.
+- **Changed from the decisions above (please confirm):** `GET /listings` also takes `q` (free text). It is public without `q`; with `q` it needs the Telegram login and is limited to 20 questions per user per minute, so the AI cost stays protected. It lets the Mini App try ranked search before the chat exists. Removing it is a two-line change.
+- **Temporary web preview (`apps/web/app/components/SearchPreview.tsx`):** a question box, category, max price, RAM, cards with freshness badges, "Show more", "Include them" for hidden listings. Task 10 replaces it.
+- **Checked:** 101 new tests, most against a real Postgres with pgvector in memory (PGlite, the project's own migrations). Against Supabase's real 106 listings, inside a transaction that was rolled back, with real Gemini query embeddings: budgets, conditions, RAM and storage counts all matched, and "gaming laptop", the Amharic "ላፕቶፕ ለጨዋታ", "business laptop for office work" under 50,000 and "Apple laptop" all put the right kind of laptop first. In headless Chrome on the local web app: 12 of 12 checks of the preview passed.
+### Task 9: `/chat` with Gemini tools (~3h) [DONE, branch feat/api-chat]
 - **Objective:** Flow 2 working end to end through the API.
 - **Guidance:** system prompt in `prompts/chat.ts`: ask only when category/budget truly unclear, one question at a time; label general advice; never state a listing fact a tool didn't return; on no match explain and ask before widening; reply in the user's language. Tools: `search_listings` (args Zod-checked, calls Task 8), `get_listing(id)`, `present_listings({picks:[{listing_id, reason}]})` max 5. Max 3 tool calls per turn. Keep only picks from this turn's search results. Save user/assistant messages, last filters as `conversations.requirements`, a `searches` row. Last 20 messages per turn. Per-user rate limit. Quota/failure: retry once, then `{reply: fallback, suggestBrowse: true}`. Response `{conversationId, reply, cards: ListingCard[]}` with cards loaded from DB.
 - **Tests (scripted fake LLM):** vague message gets a question and no search; invented id dropped; empty search gives "not found" with no widened search; 4th tool call cut off; quota exhaustion gives fallback; user can't post to another user's conversation.
 - **Demo:** curl: "laptop for coding" → budget question; "90k" → up to 5 cards under 90,000 ETB; "cheaper ones?" continues the same conversation.
+- **Built (`apps/api/src/chat/`, `prompts/chat.ts`, `routes/chat.ts`):**
+  - `POST /chat {conversationId?, message}` returns `{conversationId, messageId, reply, cards: (ListingCard & {reason})[], suggestBrowse}`. It needs the Telegram login. Limits: 5 messages per user per minute, messages up to 1000 characters.
+  - Tools: `search_listings` (arguments checked by the same schema as `GET /listings`), `get_listing` (only for ids this conversation has seen), and `present_listings({message, picks})`, which ends the reply.
+  - Guards in code:
+    - At most 3 searches or lookups per reply; after that the model can only call `present_listings`.
+    - A later search in the same reply may not be looser than the loosest one already made (budget, RAM, storage, a dropped category, brand or condition, unstated specs). It is refused with an explanation.
+    - Picks are kept only if a search or an earlier card in this conversation returned them. At most 5, no repeats, no sold listings.
+    - Card facts are re-read from the database.
+  - Saved: the user's message first (kept even if Gemini fails), then the reply with `cards` (ids and reasons only), one `searches` row per search, and the last filters in `conversations.requirements`, in one transaction.
+  - History: the last 20 messages. Earlier cards appear to the model as "[Shown as cards: 1. id 316: Lenovo ThinkPad T480S]", and the last search's filters are added to the system prompt, so follow-ups such as "cheaper", "only Lenovo" or "the second one" work.
+  - Fallback: any Gemini failure (quota, rejected keys, timeout, a wrong model name, two empty answers) gives an honest reply in English or Amharic with `suggestBrowse: true`, never a 500. A bug of ours still fails loudly.
+  - `toolChoice` was added to the LLM layer (`auto`, `none`, or `{only: [...]}`).
+  - `npm run chat -- "message" [--conversation N] [--user ID] [--api live]` talks to the assistant locally, or through a deployed API.
+- **Decisions:** blocking looser searches within one reply in code (not only in the prompt); the model may turn on "include unstated specs" only after the user agreed; 5 messages per user per minute; `q` stays on `GET /listings`.
+- **Checked:** 81 new tests (scripted fake Gemini, real in-memory Postgres); breaking 6 guards on purpose made tests fail each time. Live with real Gemini (`gemini-3.5-flash-lite`) and the database the deployed app uses (448 listings): 19 of 19 scenario checks passed after three prompt fixes found by the live run (it asked two questions at once; it answered in Amharic to English; it widened "around 60k" to 55,000-65,000). See AI_LOG.md.
 
-### Task 10: Chat UI with cards, and Browse tab (~3h)
+### Task 10: Chat UI with cards, and Browse tab (~3h) [DONE, branch feat/web-chat-ui]
 - **Objective:** a first-time user completes the journey in Telegram.
 - **Guidance:** chat thread, typing indicator, cards inside messages (name, key specs, price, condition, store if known, date, freshness badge, reason, unknowns, link). Links via Telegram `openLink`. Details sheet with full specs and seller questions. Browse tab with category and max-price filters on `/listings`. Telegram theme colors, mobile first.
 - **Tests:** component test that null fields render "unknown"; manual run in Telegram on a phone.
 - **Demo:** full conversation on a real phone; hand it to someone outside the team.
+- **Built (`apps/web/`):**
+  - Two tabs, both kept mounted so neither loses its state.
+  - **Chat:** example prompts when the thread is empty, a typing indicator (it changes to "Still working on it…" after 8 seconds), and cards inside the reply with the AI's reason.
+    - A failed message gets Retry. Outside Telegram it says chat needs Telegram, and there is an "Open Browse" button when `suggestBrowse` is set.
+    - "New chat". The thread survives a reload within the session (sessionStorage).
+  - **Browse:** category, max price, RAM, an optional "what for?" text, "Show more", and "Include them" for listings that don't state their RAM. Outside Telegram the text is dropped with a notice and the filters still work.
+  - **Card:** name, freshness badge, price, key specs, condition, location, shop, age and source.
+    - "Not stated: ..." for missing essential specs, so each missing fact is said only once.
+    - The reason (chat only) sits apart from the facts, with a note that reasons are written by AI.
+    - "Details" and "Open post". Telegram links open inside Telegram, other sites via `openLink`.
+  - **Details sheet:** every usual spec, with "not stated" where missing. Price, condition, location, warranty, shop, post date, last seen and source. "The seller says" (marked as not checked), questions to ask the seller (built from what the advert leaves out, no AI), and a disclaimer. Closes with Telegram's back button, Escape or ✕.
+  - Telegram theme colours (light and dark). English and Amharic interface text, chosen from the Telegram language, with a toggle. Every text is in `lib/i18n.ts`.
+  - The chat prompt now says seller claims must be marked as claims in reasons.
+- **Checked:** 30 web tests (formatting rules, rendered card and sheet; every missing fact shows as "not stated"; advert text is escaped). In headless Chrome at phone size against the real database and Gemini, 31 of 31 checks passed: inside Telegram (English, light), Amharic and dark theme, and outside Telegram.
 
 > **Checkpoint, Friday 08:00:** tasks 5 to 10.
 
-### Task 11: History (~1h)
+### Task 11: History (~1h) [DONE, branch feat/history]
 - **Objective:** users reopen past chats.
 - **Guidance:** `GET /history` lists the user's conversations (first message, date); `GET /history/:id` returns messages plus cards. History tab; opening a conversation continues it.
 - **Tests:** user A never sees user B's conversations; 404 for another user's id.
 - **Demo:** chat, close, reopen, continue from History.
+- **Built:**
+  - `GET /history?limit=20&offset=0` returns `{conversations: [{id, title, lastMessage, messageCount, createdAt, updatedAt}], total}`, most recently used first, only conversations that have messages. The title is the first thing the user wrote, shortened to 80 characters.
+  - `GET /history/:id` returns `{id, createdAt, updatedAt, messages: [{id, role, text, cards, createdAt}]}`, up to 200 messages. Card facts are re-read from the database; a listing that has sold since is kept and marked `available: false`.
+  - Both need the Telegram login and are scoped to the caller. Another user's id answers 404, exactly like a missing one. Limit: 60 requests per user per minute; a bad id or paging gives 400.
+  - Mini App: a History tab that reloads each time it is opened. Each item shows the title, the last message, "Today 11:32" / "Yesterday" / a date, and the message count. Tapping one opens it in Chat with a "continuing an earlier chat" note, and the next message continues the same conversation on the server. Old cards whose listing has sold are dimmed and marked "No longer available". Outside Telegram it explains that it needs Telegram.
+  - The thread code moved to `apps/web/lib/thread.ts`.
+- **Checked:** 11 API tests (real in-memory Postgres; making either query ignore the owner makes a test fail) and 6 web tests. In headless Chrome with the real database and Gemini, 16 of 16 checks passed: chat, close, reopen, open from History, all messages and cards back, continue in the same conversation (6 messages, still one), a second user sees nothing and gets 404 for the first user's id, and outside Telegram.
 
 ### Task 12: Amharic check (~1.5h)
 - **Objective:** measured Amharic support.

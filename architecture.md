@@ -116,7 +116,7 @@ Tools given to the model:
 |---|---|
 | `search_listings(filters, query)` | Zod-checks the arguments, runs the search service (SQL filters, then vector rank), returns IDs and facts |
 | `get_listing(id)` | Returns one listing's facts |
-| `present_listings({picks:[{listing_id, reason}]})` | Up to five picks to show as cards |
+| `present_listings({message, picks:[{listing_id, reason}]})` | Ends the reply: the message and up to five picks to show as cards |
 | `compare_listings(ids)` (Task 13) | Side-by-side facts for two or three listings |
 
 Saved requirements example (`conversations.requirements`, the latest filters used):
@@ -129,7 +129,7 @@ Saved requirements example (`conversations.requirements`, the latest filters use
 Each `POST /chat` turn:
 
 1. Verify Telegram `initData`, rate-limit, load the last ~20 messages.
-2. Gemini answers directly (general advice, labelled), asks one clarifying question (only when a missing detail such as category or budget would change the results a lot; "just show me" means search with stated assumptions), or calls tools. At most 3 tool calls per turn.
+2. Gemini answers directly (general advice, labelled), asks one clarifying question (only when a missing detail such as category or budget would change the results a lot; "just show me" means search with stated assumptions), or calls tools. At most 3 searches or lookups per reply; after that the model must call `present_listings`. A later search in the same reply may not be looser than an earlier one (higher budget, less RAM, a dropped filter): the server refuses it.
 3. Search: SQL filters first (category, price, specs, condition, availability). Rank by vector similarity and freshness. Similarity never overrides a filter.
 4. The server drops any pick whose ID was not returned by this turn's searches. Price, date, specs and link are rendered from the database.
 5. If nothing matches, the model says why and asks before widening. The search tool has no "relax" option, so only a new user message can loosen a constraint.
@@ -154,8 +154,8 @@ For model-specific questions, use search grounding. Show source links and label 
 |---|---|---|
 | GET | /health | No |
 | GET | /me | Yes |
-| GET | /listings | No |
-| POST | /chat | Yes |
+| GET | /listings | No (filters only); Yes with `q` (free-text question, 20 per user per minute) |
+| POST | /chat | Yes (5 messages per user per minute) |
 | POST | /compare | Yes |
 | GET | /history, /history/:id | Yes |
 | POST | /web-research (stretch) | Yes |
