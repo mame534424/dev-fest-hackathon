@@ -5,7 +5,20 @@
 export type Lang = "en" | "am";
 
 const en = {
-  appTitle: "Electronics Assistant",
+  appTitle: "Nujum Electronics Assistant",
+  brand: "Nujum",
+  brandTagline: "Electronics assistant",
+  chats: "Chats",
+  openChats: "Open your chats",
+  welcomeTitle: "Find the right electronics, at the right price",
+  welcomeBody: "Ask me like you would ask a friend who knows tech.",
+  features: [
+    { title: "Real adverts", body: "I search laptops, phones and TVs posted by Ethiopian shops." },
+    { title: "Within your budget", body: "Up to five picks that fit your price, each with the reason." },
+    { title: "English or Amharic", body: "Ask the way you talk. Every pick shows its price, date and link." },
+  ],
+  showSlide: (n: number) => `Show slide ${n}`,
+  searchPill: "What will you use it for?",
   hi: (name: string) => `Hi, ${name}`,
   tabChat: "Chat",
   tabBrowse: "Browse",
@@ -128,7 +141,20 @@ const en = {
 export type Strings = typeof en;
 
 const am: Strings = {
-  appTitle: "የኤሌክትሮኒክስ ረዳት",
+  appTitle: "ኑጁም ኤሌክትሮኒክስ ረዳት",
+  brand: "ኑጁም",
+  brandTagline: "የኤሌክትሮኒክስ ረዳት",
+  chats: "ውይይቶች",
+  openChats: "ውይይቶችዎን ይክፈቱ",
+  welcomeTitle: "ትክክለኛውን ኤሌክትሮኒክስ በትክክለኛው ዋጋ ያግኙ",
+  welcomeBody: "ቴክኖሎጂ የሚያውቅ ጓደኛ እንደሚጠይቁ ይጠይቁኝ።",
+  features: [
+    { title: "እውነተኛ ማስታወቂያዎች", body: "በኢትዮጵያ ሱቆች የተለጠፉ ላፕቶፖችን፣ ስልኮችን እና ቲቪዎችን እፈልጋለሁ።" },
+    { title: "በበጀትዎ ውስጥ", body: "ከዋጋዎ ጋር የሚስማሙ እስከ አምስት ምርጫዎች፣ ከምክንያታቸው ጋር።" },
+    { title: "በእንግሊዝኛ ወይም በአማርኛ", body: "እንደሚናገሩት ይጠይቁ። እያንዳንዱ ምርጫ ዋጋውን፣ ቀኑን እና ሊንኩን ያሳያል።" },
+  ],
+  showSlide: (n: number) => `ስላይድ ${n} አሳይ`,
+  searchPill: "ለምን ይጠቀሙበታል?",
   hi: (name: string) => `ሰላም፣ ${name}`,
   tabChat: "ውይይት",
   tabBrowse: "ዝርዝሮች",

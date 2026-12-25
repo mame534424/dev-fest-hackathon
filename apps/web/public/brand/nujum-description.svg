@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
+<rect width="640" height="360" fill="#f2f4f5"/>
+<g transform="translate(40 44) scale(1.25)"><rect width="64" height="64" rx="18" fill="#5433eb"/><path d="M29 15C30.7 27.3 35.7 32.3 48 34C35.7 35.7 30.7 40.7 29 53C27.3 40.7 22.3 35.7 10 34C22.3 32.3 27.3 27.3 29 15Z" fill="#fff"/><path d="M48 8.5C48.6 13 49.9 14.4 54.5 15C49.9 15.6 48.6 17 48 21.5C47.4 17 46.1 15.6 41.5 15C46.1 14.4 47.4 13 48 8.5Z" fill="#fff"/><path d="M44 19L38.5 24.5" stroke="#fff" stroke-width="1.6" stroke-linecap="round" opacity=".7"/><circle cx="37.3" cy="25.7" r="1.9" fill="#fff" opacity=".9"/><circle cx="50" cy="47" r="2.2" fill="#fff" opacity=".55"/><path d="M41.5 41.5L48.4 45.6" stroke="#fff" stroke-width="1.6" stroke-linecap="round" opacity=".45"/></g>
+<text x="40" y="172" font-family="Inter, DejaVu Sans, sans-serif" font-size="34" font-weight="600" fill="#0b0b0c" letter-spacing="-1">Nujum<tspan fill="#5433eb">.</tspan></text>
+<text x="40" y="204" font-family="Inter, DejaVu Sans, sans-serif" font-size="18" fill="#787574">Electronics assistant for Ethiopia</text>
+<g font-family="Inter, DejaVu Sans, sans-serif" font-size="15" fill="#0b0b0c">
+<rect x="40" y="236" width="300" height="38" rx="19" fill="#fff" stroke="#ebebeb"/><circle cx="60" cy="255" r="5" fill="#5433eb"/><text x="74" y="260">Real adverts from Ethiopian shops</text>
+<rect x="40" y="284" width="236" height="38" rx="19" fill="#fff" stroke="#ebebeb"/><circle cx="60" cy="303" r="5" fill="#5433eb"/><text x="74" y="308">Picks within your budget</text>
+<rect x="286" y="284" width="168" height="38" rx="19" fill="#fff" stroke="#ebebeb"/><circle cx="306" cy="303" r="5" fill="#5433eb"/><text x="320" y="308">English · አማርኛ</text>
+</g>
+<g transform="translate(400 40)">
+<rect x="0" y="0" width="210" height="64" rx="20" fill="#fff"/><rect x="12" y="12" width="40" height="40" rx="12" fill="#f2f4f5"/><rect x="22" y="22" width="20" height="14" rx="2" fill="none" stroke="#0b0b0c" stroke-width="2"/><path d="M18 40h28" stroke="#0b0b0c" stroke-width="2" stroke-linecap="round"/><rect x="64" y="18" width="110" height="8" rx="4" fill="#cccccc"/><text x="64" y="48" font-family="Inter, DejaVu Sans, sans-serif" font-size="15" font-weight="600" fill="#0b0b0c">58,500 ETB</text>
+<rect x="30" y="80" width="190" height="64" rx="20" fill="#fff"/><rect x="42" y="92" width="40" height="40" rx="12" fill="#f2f4f5"/><rect x="55" y="99" width="14" height="26" rx="3" fill="none" stroke="#0b0b0c" stroke-width="2"/><rect x="94" y="98" width="96" height="8" rx="4" fill="#cccccc"/><text x="94" y="128" font-family="Inter, DejaVu Sans, sans-serif" font-size="15" font-weight="600" fill="#0b0b0c">32,000 ETB</text>
+<rect x="10" y="160" width="200" height="40" rx="20" fill="#0b0b0c"/><text x="28" y="186" font-family="Noto Sans Ethiopic, Abyssinica SIL, sans-serif" font-size="15" fill="#fff">ላፕቶፕ ለፕሮግራሚንግ፣ 60 ሺ</text>
+</g>
+</svg>
