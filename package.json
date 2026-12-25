@@ -20,6 +20,8 @@
     "db:migrate": "npm run db:migrate -w apps/api",
     "db:status": "npm run db:status -w apps/api",
     "db:check": "npm run db:check -w apps/api",
+    "llm:ping": "npm run llm:ping -w apps/api --",
+    "llm:models": "npm run llm:models -w apps/api --",
     "db:seed": "npm run db:seed -w apps/api",
     "ingest": "npm run start -w apps/ingest"
   }

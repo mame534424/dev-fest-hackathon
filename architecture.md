@@ -45,7 +45,7 @@ interface LLMProvider {
 }
 ```
 
-Model IDs and keys come from environment variables. Keys are comma-separated lists (`GEMINI_CHAT_KEYS`, `GEMINI_INGEST_KEYS`). On a 429 or quota error the `KeyPool` pauses that key for `GEMINI_KEY_COOLDOWN_MS` and moves to the next; when all are paused the app falls back to browse. Chat and ingestion use separate keys so a scrape cannot use up the chat quota. Add a second provider (Groq or OpenRouter) only after the full journey works.
+Model IDs and keys come from environment variables. Keys are comma-separated lists (`GEMINI_CHAT_KEYS`, `GEMINI_INGEST_KEYS`). On a 429 or quota error the `KeyPool` pauses that key for `GEMINI_KEY_COOLDOWN_MS` and moves to the next; when all are paused the app falls back to browse. Chat and ingestion use separate keys, with no fallback between them, so a scrape cannot use up the chat quota. The free-tier quota is per Google project, so each key should come from its own project. Add a second provider (Groq or OpenRouter) only after the full journey works.
 
 ## 4. Layout
 
