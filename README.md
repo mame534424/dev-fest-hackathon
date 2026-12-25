@@ -29,6 +29,7 @@ For browser-only development without Telegram, set `DEV_AUTH_BYPASS=true` in `.e
 | `npm run ingest` | Run the ingestion entry point (`apps/ingest`) |
 | `npm run build` | Production build of both apps |
 | `npm run db:migrate` / `db:status` / `db:check` | Apply migrations / show status / verify tables |
+| `npm run chat -- "laptop for coding"` | Talk to the assistant from the terminal (`--conversation <id>` to continue, `--api live` to go through the deployed API) |
 | `npm run search -- "gaming laptop" --max 90000` | Try the listing search from the terminal (flags: `--category --min --max --condition --ram --storage --brand --include-unstated --limit --offset --json`) |
 | `npm run llm:models` | List the Gemini models your keys can call (fill in `GEMINI_*_MODEL`) |
 | `npm run llm:ping` | Check Gemini works. `-- --full` also tests JSON, tools and embeddings; `-- --demo-bad-key` shows key rotation |
@@ -93,3 +94,20 @@ Parameters: `category` (laptop, phone, tv), `budget_min`, `budget_max` (birr), `
 - `min_ram_gb` / `min_storage_gb` leave out listings that do not state the spec; `meta.hiddenBySpecUnknown` counts them, and `include_unstated_specs=true` lets them through.
 - With `q`, `meta.ranking` is `semantic`. If the question cannot be embedded (no keys, quota) the results come newest-first and `meta.rankingNote` says why.
 - Sold and unavailable listings are never returned. The fake `db:seed` rows are left out in production.
+
+## Chat (`POST /chat`)
+
+```bash
+curl -X POST "$API/chat" -H "Authorization: tma <initData>" -H "Content-Type: application/json" \
+     -d '{"message": "I need a laptop for coding, 80k"}'
+# -> {"conversationId": 12, "messageId": 40, "reply": "...", "cards": [ ...ListingCard + reason ], "suggestBrowse": false}
+```
+
+Send the returned `conversationId` with the next message to continue. Gemini (`GEMINI_CHAT_MODEL`, `GEMINI_CHAT_KEYS`) chooses when to ask, search and show; the server enforces the rules:
+
+- Budget and other filters are hard limits in SQL. The assistant cannot widen a search by itself within a reply; it has to ask.
+- Cards are only listings returned by a search in this conversation, re-read from the database (at most 5, never sold).
+- At most 3 searches or lookups per reply. 5 messages per user per minute.
+- If Gemini fails or is out of quota, the reply says so and `suggestBrowse` is `true`.
+
+Quick test without the Mini App: `npm run chat -- "I need a laptop"`, then `npm run chat -- "90k" --conversation <id>`. Add `--api live` to test the deployed API.

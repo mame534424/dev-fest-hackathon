@@ -3,7 +3,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { vector } from "@electric-sql/pglite-pgvector";
-import type { SqlClient } from "../db/sql.ts";
+import type { SqlClient, SqlDatabase } from "../db/sql.ts";
 
 export const NOW = new Date("2026-12-25T12:00:00Z");
 const DAY_MS = 86_400_000;
@@ -51,9 +51,16 @@ export async function createTestDatabase() {
     await pg.exec(readFileSync(new URL(`${dir}/migration.sql`, migrations), "utf8"));
   }
 
-  const sql: SqlClient = {
+  const sql: SqlDatabase = {
     query: async <T extends object>(text: string, params: readonly unknown[] = []) =>
       (await pg.query<T>(text, [...params])).rows,
+    transaction: (run) =>
+      pg.transaction((tx) =>
+        run({
+          query: async <T extends object>(text: string, params: readonly unknown[] = []) =>
+            (await tx.query<T>(text, [...params])).rows,
+        } satisfies SqlClient),
+      ),
   };
 
   let counter = 0;

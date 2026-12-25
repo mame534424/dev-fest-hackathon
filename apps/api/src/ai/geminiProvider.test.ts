@@ -301,6 +301,33 @@ describe("chatWithTools", () => {
     ]);
   });
 
+  it("sends no tool config by default or for auto", async () => {
+    const { provider, fake } = setup({ [KEY_A]: [textResponse("a"), textResponse("b")] }, { keys: [KEY_A] });
+    await provider.chatWithTools({ messages: [{ role: "user", text: "x" }], tools: [searchTool] });
+    await provider.chatWithTools({ messages: [{ role: "user", text: "x" }], tools: [searchTool], toolChoice: "auto" });
+    for (const call of fake.calls) expect((call.params as { config: Record<string, unknown> }).config["toolConfig"]).toBeUndefined();
+  });
+
+  it("maps toolChoice none and only to Gemini's function calling modes", async () => {
+    const present = { name: "present_listings", description: "Show cards", parameters: z.object({ message: z.string() }) };
+    const { provider, fake } = setup({ [KEY_A]: [textResponse("a"), textResponse("b")] }, { keys: [KEY_A] });
+    await provider.chatWithTools({ messages: [{ role: "user", text: "x" }], tools: [searchTool, present], toolChoice: "none" });
+    await provider.chatWithTools({ messages: [{ role: "user", text: "x" }], tools: [searchTool, present], toolChoice: { only: ["present_listings"] } });
+    const configs = fake.calls.map((c) => (c.params as { config: Record<string, unknown> }).config["toolConfig"]);
+    expect(configs).toEqual([
+      { functionCallingConfig: { mode: "NONE" } },
+      { functionCallingConfig: { mode: "ANY", allowedFunctionNames: ["present_listings"] } },
+    ]);
+  });
+
+  it("refuses a toolChoice that names an undeclared tool, before calling Google", async () => {
+    const { provider, fake } = setup({ [KEY_A]: [textResponse("a")] }, { keys: [KEY_A] });
+    await expect(
+      provider.chatWithTools({ messages: [{ role: "user", text: "x" }], tools: [searchTool], toolChoice: { only: ["nope"] } }),
+    ).rejects.toBeInstanceOf(LLMRequestError);
+    expect(fake.calls).toHaveLength(0);
+  });
+
   it("wraps a tool result that is not an object", async () => {
     const { provider, fake } = setup({ [KEY_A]: [textResponse("ok")] }, { keys: [KEY_A] });
     await provider.chatWithTools({

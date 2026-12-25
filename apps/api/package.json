@@ -17,6 +17,7 @@
     "db:seed": "tsx --env-file-if-exists=../../.env --env-file-if-exists=.env src/scripts/seed.ts",
     "bot:webhook": "tsx --env-file-if-exists=../../.env --env-file-if-exists=.env src/scripts/set-webhook.ts",
     "llm:ping": "tsx --env-file-if-exists=../../.env --env-file-if-exists=.env src/scripts/llm-ping.ts",
+    "chat": "tsx --env-file-if-exists=../../.env --env-file-if-exists=.env src/scripts/chat.ts",
     "search": "tsx --env-file-if-exists=../../.env --env-file-if-exists=.env src/scripts/search.ts",
     "llm:models": "tsx --env-file-if-exists=../../.env --env-file-if-exists=.env src/scripts/llm-models.ts"
   },
