@@ -38,6 +38,14 @@ const envSchema = z
 
     // --- Gemini (Task 3): keys, models, embedding size. Optional until a feature needs them. ---
     ...llmShape,
+    // --- Scheduled ingestion (Task 14.1). Without INGEST_SECRET the /internal/ingest routes do not exist. ---
+    // Sent by the scheduler in the X-Ingest-Secret header.
+    INGEST_SECRET: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{32,256}$/, "must be 32-256 characters: letters, digits, _ or -")
+      .optional(),
+    // A run still going after this many minutes is stopped; the next run continues where it stopped.
+    INGEST_TIMEOUT_MIN: z.coerce.number().int().min(1).max(180).default(45),
   })
   .superRefine((env, ctx) => {
     const fail = (path: string, message: string) =>

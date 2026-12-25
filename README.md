@@ -123,3 +123,15 @@ curl -H "Authorization: tma <initData>" "$API/history/12"
 ```
 
 In the Mini App, the History tab lists past chats; tapping one reopens it in Chat, and the next message continues the same conversation.
+## Scheduled ingestion (`POST /internal/ingest`)
+Fresh listings without a paid cron: an outside scheduler calls the API, and the API runs `npm run pipeline -w apps/ingest` (Telegram channels and Addiyon, laptops only) as a separate process. Only exists when `INGEST_SECRET` is set.
+```bash
+curl -X POST -H "X-Ingest-Secret: $INGEST_SECRET" "$API/internal/ingest"         # 202 started, 409 already running, 401 wrong secret
+curl -H "X-Ingest-Secret: $INGEST_SECRET" "$API/internal/ingest/status"          # outcome, startedAt, finishedAt, exitCode, summary, tail
+```
+- One run at a time. A run still going after `INGEST_TIMEOUT_MIN` (45) is stopped; every step can be run again, so the next run continues where it stopped.
+- The run gets only the database, the salt and the ingest keys, never `BOT_TOKEN` or the chat keys. Its output appears in the Render log with `[ingest]` in front.
+- On Render add `INGEST_SECRET`, `SELLER_KEY_SALT` (the same value the existing data was made with), `GEMINI_INGEST_KEYS`, `GEMINI_EXTRACT_MODEL` and `GEMINI_EMBED_MODEL`.
+- Schedule on cron-job.org (free): `GET /health` every 10 minutes and `POST /internal/ingest` with the header every 6 hours. Render counts only incoming requests as activity; the run's own calls to Gemini and the database do not keep a free instance awake, and a run can take more than 15 minutes when Gemini is slow.
+- A deploy or restart stops a run in progress. Do not push to `main` while one is going.
+- Locally, `apps/ingest` reads only `apps/ingest/.env`; to run it with the root `.env`: `cd apps/ingest && npx tsx --env-file=../../.env src/index.ts pipeline`.
