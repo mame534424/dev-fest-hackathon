@@ -216,6 +216,9 @@ async function runTurn(input: TurnInput): Promise<TurnOutcome> {
   const saved: SavedSearch[] = [];
   let lookups = 0;
   let invalidOutputRetried = false;
+  let emptyPicksQuestioned = false;
+  /** Listings returned by searches in THIS reply (not earlier ones). */
+  let foundThisTurn = 0;
 
   for (let step = 0; step < MAX_MODEL_STEPS; step++) {
     const toolChoice: ToolChoice = lookups >= MAX_LOOKUPS ? { only: ["present_listings"] } : "auto";
@@ -256,8 +259,20 @@ async function runTurn(input: TurnInput): Promise<TurnOutcome> {
           respond({ error: "Invalid arguments.", problems: describeIssues(parsed.error) });
           continue;
         }
-        final = { message: parsed.data.message.trim(), picks: choosePicks(parsed.data.picks, known, logger) };
-        logger.info(`Chat: final answer with ${parsed.data.picks.length} pick(s), ${final.picks.length} kept.`);
+        const picks = choosePicks(parsed.data.picks, known, logger);
+        logger.info(`Chat: final answer with ${parsed.data.picks.length} pick(s), ${picks.length} kept.`);
+        // The model searched, found listings, and shows none: often its message still says "here are
+        // some laptops". Ask once whether that is really meant; a second empty answer is accepted.
+        if (picks.length === 0 && foundThisTurn > 0 && !emptyPicksQuestioned) {
+          emptyPicksQuestioned = true;
+          respond({
+            error: `No cards would be shown: picks is empty${parsed.data.picks.length > 0 ? " (the ids you gave were not in the results)" : ""}, but your search returned ${foundThisTurn} listing(s).`,
+            what_to_do:
+              "Call present_listings again with the listing ids from the results that fit. If really none fits, call it again with empty picks and a message that says none fits and why.",
+          });
+          continue;
+        }
+        final = { message: parsed.data.message.trim(), picks };
         continue;
       }
 
@@ -275,7 +290,9 @@ async function runTurn(input: TurnInput): Promise<TurnOutcome> {
       if (call.name === "get_listing") {
         respond(await runGetListing(call, input.cards, known));
       } else {
+        const before = saved.length;
         respond(await runSearch(call, input.search, searchesThisTurn, saved, known, logger));
+        if (saved.length > before) foundThisTurn += saved.at(-1)!.resultListingIds.length;
       }
     }
 
