@@ -16,10 +16,18 @@ export interface PendingPost {
 /** Channel names that clearly are businesses, from ingest.config.json. Lowercase name -> shop name. */
 export type StoreNames = ReadonlyMap<string, string>;
 
+// Adverts of one product share its row. The parts of the key are the same in all of them, but a screen size or
+// graphics card may differ or be missing, so those stay only while every advert says the same.
 const FIND_OR_CREATE_PRODUCT = `
 INSERT INTO products (category, brand, model, specs, identity_key)
 VALUES ($1::"Category", $2, $3, $4::jsonb, $5)
-ON CONFLICT (identity_key) DO UPDATE SET identity_key = EXCLUDED.identity_key
+ON CONFLICT (identity_key) DO UPDATE SET specs = (
+  SELECT COALESCE(jsonb_object_agg(key, value), '{}')
+  FROM jsonb_each(products.specs)
+  WHERE key IN ('cpu', 'ram_gb', 'storage_gb')
+     OR regexp_replace(lower(value #>> '{}'), 'nvidia|geforce|amd|intel|graphics|[^a-z0-9.]', '', 'g')
+      = regexp_replace(lower(EXCLUDED.specs ->> key), 'nvidia|geforce|amd|intel|graphics|[^a-z0-9.]', '', 'g')
+)
 RETURNING id`;
 
 // Copied from CONTRACT.md. A repost or new price updates the row; an older post never wins.

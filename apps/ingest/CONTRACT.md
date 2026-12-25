@@ -38,7 +38,7 @@ How the key parts are written (`src/normalize.ts`):
 
 When in doubt two keys stay apart: a duplicate product is a smaller mistake than mixing two different ones. So the same laptop gets two keys when one post gives the exact CPU and another only the generation. The backend must not assume one product per model.
 
-`specs` is JSON: laptop (cpu, ram_gb, storage_gb, gpu, screen_in), phone (ram_gb, storage_gb, camera_mp, battery_mah), TV (screen_in, resolution, smart). `ram_gb`, `storage_gb` and `screen_in` are numbers. A spec the post does not state is left out of the object, so a missing key means unknown.
+`specs` is JSON: laptop (cpu, ram_gb, storage_gb, gpu, screen_in), phone (ram_gb, storage_gb, camera_mp, battery_mah), TV (screen_in, resolution, smart). `ram_gb`, `storage_gb` and `screen_in` are numbers. A spec the post does not state is left out of the object, so a missing key means unknown. Specs outside the key (screen size, graphics card) stay only while every advert of the product states the same, because one row serves them all.
 
 ### stores
 Only when the channel or site clearly is a business, from a configured list. Otherwise `listings.store_id` stays null. Never create a store for a private person.
@@ -87,7 +87,13 @@ Older posts must not overwrite newer data (paging backwards finds old posts afte
 -- 1. product: find or create, returns the id
 INSERT INTO products (category, brand, model, specs, identity_key)
 VALUES ($1::"Category", $2, $3, $4::jsonb, $5)
-ON CONFLICT (identity_key) DO UPDATE SET identity_key = EXCLUDED.identity_key
+ON CONFLICT (identity_key) DO UPDATE SET specs = (
+  SELECT COALESCE(jsonb_object_agg(key, value), '{}')
+  FROM jsonb_each(products.specs)
+  WHERE key IN ('cpu', 'ram_gb', 'storage_gb')
+     OR regexp_replace(lower(value #>> '{}'), 'nvidia|geforce|amd|intel|graphics|[^a-z0-9.]', '', 'g')
+      = regexp_replace(lower(EXCLUDED.specs ->> key), 'nvidia|geforce|amd|intel|graphics|[^a-z0-9.]', '', 'g')
+)
 RETURNING id;
 
 -- 2. listing: insert, or update on a repost / price change
