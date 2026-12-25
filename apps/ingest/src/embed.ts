@@ -88,7 +88,7 @@ export async function embedMissing(db: Db, llm: Llm, options: EmbedOptions): Pro
     for (let start = 0; start < queue.length; ) {
       const batch = queue.slice(start, start + size);
       try {
-        const vectors = await llm.embed(batch.map(buildEmbeddingText));
+        const vectors = await llm.embed(batch.map(buildEmbeddingText), "document");
         for (const [i, row] of batch.entries()) {
           await db.query("UPDATE listings SET embedding = $1::vector, embedding_model = $2 WHERE id = $3", [
             toVector(vectors[i]!), llm.embedModel, row.id,

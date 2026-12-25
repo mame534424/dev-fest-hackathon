@@ -25,7 +25,7 @@ export async function printReview(db: Db, limit: number): Promise<void> {
 
 /** Closest listings to a sentence, by vector only. */
 export async function printSearch(db: Db, llm: Llm, query: string): Promise<void> {
-  const [vector] = await llm.embed([query]);
+  const [vector] = await llm.embed([query], "query");
   const { rows } = await db.query(
     `SELECT round((1 - (l.embedding <=> $1::vector))::numeric, 3) AS similarity, p.brand, p.model, p.specs, l.price_etb, l.condition, r.url
      FROM listings l JOIN products p ON p.id = l.product_id JOIN raw_posts r ON r.id = l.raw_post_id

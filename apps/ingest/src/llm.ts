@@ -1,4 +1,5 @@
 import { ApiError, GoogleGenAI } from "@google/genai";
+import { type EmbedRole, frameText, taskTypeFor } from "./framing.ts";
 import { describeError } from "./retry.ts";
 
 // Gemini for ingestion only, with its own keys, so a scrape can't use up the chat quota.
@@ -7,7 +8,8 @@ import { describeError } from "./retry.ts";
 export interface Llm {
   readonly embedModel: string;
   generateJson(request: { system: string; user: string; schema: unknown; temperature?: number }): Promise<string>;
-  embed(texts: string[]): Promise<number[][]>;
+  /** Framed for the model by role, so callers pass plain text. */
+  embed(texts: string[], role: EmbedRole): Promise<number[][]>;
 }
 
 /** Every key is over its limit. The work stays pending. */
@@ -152,13 +154,15 @@ export class GeminiLlm implements Llm {
     return response.text ?? "";
   }
 
-  async embed(texts: string[]): Promise<number[][]> {
+  async embed(texts: string[], role: EmbedRole): Promise<number[][]> {
+    const model = this.#options.embedModel;
+    const taskType = taskTypeFor(model, role);
     const response = await this.#embedPool.run((key) =>
       this.#client(key).models.embedContent({
-        model: this.#options.embedModel,
+        model,
         // One Content per text: plain strings can be merged into a single vector by gemini-embedding-2.
-        contents: texts.map((text) => ({ parts: [{ text }] })),
-        config: { outputDimensionality: this.#options.embeddingDim },
+        contents: texts.map((text) => ({ parts: [{ text: frameText(model, role, text) }] })),
+        config: { outputDimensionality: this.#options.embeddingDim, ...(taskType && { taskType }) },
       }),
     );
     const vectors = (response.embeddings ?? []).map((e) => e.values ?? []);

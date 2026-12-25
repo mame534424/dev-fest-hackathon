@@ -39,6 +39,7 @@ describe.skipIf(!testDatabaseUrl)("embedMissing with a real database", () => {
     const llm = new FakeLlm();
     expect(await embedMissing(db, llm, { ...quiet, batchSize: 2 })).toEqual({ embedded: 3, missing: 0, missingReason: null });
     expect(llm.embedded.map((b) => b.length)).toEqual([2, 1]);
+    expect(llm.roles).toEqual(["document", "document"]);
     expect(await embedMissing(db, llm, quiet)).toEqual({ embedded: 0, missing: 0, missingReason: null });
     const { rows } = await db.query("SELECT vector_dims(embedding) AS dims, embedding_model FROM listings");
     expect(rows).toEqual(Array(3).fill({ dims: 768, embedding_model: "fake-embed" }));
@@ -51,9 +52,9 @@ describe.skipIf(!testDatabaseUrl)("embedMissing with a real database", () => {
       await clear();
       const llm = new FakeLlm();
       const embed = llm.embed.bind(llm);
-      llm.embed = async (texts) => {
+      llm.embed = async (texts, role) => {
         if (texts.some((t) => t.includes("200"))) throw error;
-        return embed(texts);
+        return embed(texts, role);
       };
       expect(await embedMissing(db, llm, quiet)).toMatchObject({ embedded: 2, missing: 1, missingReason: error.message });
     }
@@ -67,9 +68,9 @@ describe.skipIf(!testDatabaseUrl)("embedMissing with a real database", () => {
       const llm = new FakeLlm();
       const embed = llm.embed.bind(llm);
       let calls = 0;
-      llm.embed = async (texts) => {
+      llm.embed = async (texts, role) => {
         if ((calls += 1) <= times) throw error;
-        return embed(texts);
+        return embed(texts, role);
       };
       return { llm, calls: () => calls };
     };

@@ -1,3 +1,4 @@
+import type { EmbedRole } from "./framing.ts";
 import type { Llm } from "./llm.ts";
 import type { RoundPolicy } from "./process.ts";
 
@@ -6,6 +7,7 @@ export class FakeLlm implements Llm {
   readonly embedModel = "fake-embed";
   readonly requests: { system: string; user: string; temperature?: number }[] = [];
   readonly embedded: string[][] = [];
+  readonly roles: EmbedRole[] = [];
   readonly #answers: (string | object | Error)[] | ((user: string) => string | object | Error);
   constructor(answers: (string | object | Error)[] | ((user: string) => string | object | Error) = []) {
     this.#answers = answers;
@@ -18,7 +20,8 @@ export class FakeLlm implements Llm {
     if (answer instanceof Error) throw answer;
     return typeof answer === "string" ? answer : JSON.stringify(answer);
   }
-  async embed(texts: string[]): Promise<number[][]> {
+  async embed(texts: string[], role: EmbedRole): Promise<number[][]> {
+    this.roles.push(role);
     this.embedded.push(texts);
     return texts.map((t) => Array.from({ length: 768 }, (_, i) => ((t.charCodeAt(i % t.length) % 17) + 1) / 20));
   }

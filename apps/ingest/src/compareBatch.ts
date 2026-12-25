@@ -30,7 +30,7 @@ let requests = 0;
 let busyMs = 0;
 const counted: Llm = {
   embedModel: llm.embedModel,
-  embed: (texts) => llm.embed(texts),
+  embed: (texts, role) => llm.embed(texts, role),
   async generateJson(request) {
     requests += 1;
     const start = Date.now();
