@@ -1,12 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { ConfigError, loadConfig } from "./config.ts";
 
-const valid = { DATABASE_URL: "postgresql://user:secret@localhost:5432/db" };
+const DATABASE_URL = "postgresql://user:secret@localhost:5432/db";
+const BOT_TOKEN = "123456789:abcdefghijklmnopqrstuvwxyz_-0123";
+const valid = { DATABASE_URL, BOT_TOKEN };
 
 describe("loadConfig", () => {
   it("accepts a valid environment and applies defaults", () => {
     const config = loadConfig(valid);
-    expect(config).toEqual({ NODE_ENV: "development", PORT: 4000, DATABASE_URL: valid.DATABASE_URL });
+    expect(config).toMatchObject({
+      NODE_ENV: "development",
+      PORT: 4000,
+      DATABASE_URL,
+      BOT_TOKEN,
+      DEV_AUTH_BYPASS: false,
+      INIT_DATA_MAX_AGE_SEC: 86_400,
+      BOT_MODE: "off",
+      WEB_ORIGINS: ["http://localhost:3000"],
+    });
   });
 
   it("coerces PORT from a string", () => {
@@ -14,12 +25,12 @@ describe("loadConfig", () => {
   });
 
   it("fails when DATABASE_URL is missing", () => {
-    expect(() => loadConfig({})).toThrow(ConfigError);
-    expect(() => loadConfig({})).toThrow(/DATABASE_URL/);
+    expect(() => loadConfig({ BOT_TOKEN })).toThrow(ConfigError);
+    expect(() => loadConfig({ BOT_TOKEN })).toThrow(/DATABASE_URL/);
   });
 
   it("fails on a non-postgres DATABASE_URL", () => {
-    expect(() => loadConfig({ DATABASE_URL: "mysql://x" })).toThrow(/DATABASE_URL/);
+    expect(() => loadConfig({ ...valid, DATABASE_URL: "mysql://x" })).toThrow(/DATABASE_URL/);
   });
 
   it("fails on an invalid NODE_ENV or PORT", () => {
@@ -29,10 +40,65 @@ describe("loadConfig", () => {
 
   it("never includes secret values in the error message", () => {
     try {
-      loadConfig({ DATABASE_URL: "mysql://user:topsecret@host/db" });
+      loadConfig({ DATABASE_URL: "mysql://user:topsecret@host/db", BOT_TOKEN: "123456789:topsecrettoken" });
       expect.unreachable();
     } catch (err) {
       expect((err as Error).message).not.toContain("topsecret");
     }
+  });
+});
+
+describe("loadConfig: Telegram login", () => {
+  it("requires BOT_TOKEN unless DEV_AUTH_BYPASS is on", () => {
+    expect(() => loadConfig({ DATABASE_URL })).toThrow(/BOT_TOKEN/);
+    expect(loadConfig({ DATABASE_URL, DEV_AUTH_BYPASS: "true" }).DEV_AUTH_BYPASS).toBe(true);
+  });
+
+  it("rejects a malformed BOT_TOKEN", () => {
+    expect(() => loadConfig({ DATABASE_URL, BOT_TOKEN: "not-a-token" })).toThrow(/BOT_TOKEN/);
+  });
+
+  it("refuses DEV_AUTH_BYPASS in production", () => {
+    const prod = { ...valid, NODE_ENV: "production", WEB_ORIGIN: "https://app.example.com" };
+    expect(() => loadConfig({ ...prod, DEV_AUTH_BYPASS: "true" })).toThrow(/DEV_AUTH_BYPASS.*production/);
+    expect(loadConfig({ ...prod, DEV_AUTH_BYPASS: "false" }).DEV_AUTH_BYPASS).toBe(false);
+  });
+
+  it("requires WEB_ORIGIN in production and parses a comma-separated list", () => {
+    expect(() => loadConfig({ ...valid, NODE_ENV: "production" })).toThrow(/WEB_ORIGIN/);
+    const config = loadConfig({ ...valid, WEB_ORIGIN: "https://a.app/, https://b.app" });
+    expect(config.WEB_ORIGINS).toEqual(["https://a.app", "https://b.app"]);
+  });
+
+  it("rejects too small a INIT_DATA_MAX_AGE_SEC", () => {
+    expect(() => loadConfig({ ...valid, INIT_DATA_MAX_AGE_SEC: "5" })).toThrow(/INIT_DATA_MAX_AGE_SEC/);
+  });
+});
+
+describe("loadConfig: bot", () => {
+  const bot = { ...valid, MINI_APP_URL: "https://app.example.com" };
+
+  it("needs nothing extra when the bot is off", () => {
+    expect(loadConfig(valid).BOT_MODE).toBe("off");
+  });
+
+  it("polling needs BOT_TOKEN and an https MINI_APP_URL", () => {
+    expect(loadConfig({ ...bot, BOT_MODE: "polling" }).BOT_MODE).toBe("polling");
+    expect(() => loadConfig({ ...valid, BOT_MODE: "polling" })).toThrow(/MINI_APP_URL/);
+    expect(() => loadConfig({ ...valid, BOT_MODE: "polling", MINI_APP_URL: "http://localhost:3000" })).toThrow(
+      /MINI_APP_URL/,
+    );
+    expect(() =>
+      loadConfig({ DATABASE_URL, DEV_AUTH_BYPASS: "true", BOT_MODE: "polling", MINI_APP_URL: "https://x.app" }),
+    ).toThrow(/BOT_TOKEN/);
+  });
+
+  it("webhook also needs TELEGRAM_WEBHOOK_SECRET", () => {
+    expect(() => loadConfig({ ...bot, BOT_MODE: "webhook" })).toThrow(/TELEGRAM_WEBHOOK_SECRET/);
+    expect(() => loadConfig({ ...bot, BOT_MODE: "webhook", TELEGRAM_WEBHOOK_SECRET: "short" })).toThrow(
+      /TELEGRAM_WEBHOOK_SECRET/,
+    );
+    const ok = loadConfig({ ...bot, BOT_MODE: "webhook", TELEGRAM_WEBHOOK_SECRET: "a_long_random_secret_123" });
+    expect(ok.BOT_MODE).toBe("webhook");
   });
 });

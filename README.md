@@ -8,12 +8,15 @@ Requires Node 20.19+ and a Supabase project (pgvector is available there by defa
 
 ```bash
 npm install                        # also generates the Prisma client
-cp .env.example apps/api/.env      # fill in DATABASE_URL and DIRECT_URL from Supabase
+cp .env.example .env               # repo root; fill in DATABASE_URL, DIRECT_URL, BOT_TOKEN
+                                   # (apps/api/.env also works and wins if both exist)
 npm run db:migrate                 # applies apps/api/prisma/migrations (uses DIRECT_URL)
 npm run db:check                   # pgvector enabled, 8/8 tables present
 npm run dev                        # API on :4000, web on :3000
 curl localhost:4000/health         # {"status":"ok"}
 ```
+
+For browser-only development without Telegram, set `DEV_AUTH_BYPASS=true` in `.env` (the API then acts as a fixed test user and refuses to start with this flag when `NODE_ENV=production`). Supabase's session pooler (port 5432) occasionally drops a connection with `P1001`; just run the command again.
 
 ## Scripts
 
@@ -26,5 +29,39 @@ curl localhost:4000/health         # {"status":"ok"}
 | `npm run ingest` | Run the ingestion entry point (`apps/ingest`) |
 | `npm run build` | Production build of both apps |
 | `npm run db:migrate` / `db:status` / `db:check` | Apply migrations / show status / verify tables |
+| `npm run bot:webhook` | Register the Telegram webhook for the deployed API (`-- delete` removes it) |
 
 Change the schema by editing `apps/api/prisma/schema.prisma`, then create a new migration folder (never edit an applied one).
+
+## Telegram login, bot and deploy
+
+Opening the Mini App is the login. Telegram gives the page signed `initData`; the page sends it as `Authorization: tma <initData>`; the API recomputes the signature with `BOT_TOKEN` and only then trusts the Telegram user id (`apps/api/src/auth/verifyInitData.ts`). `GET /me` returns the verified user. `GET /health` and `GET /listings` need no login.
+
+### 1. Bot (once)
+In Telegram, talk to @BotFather: `/newbot`, copy the token into `BOT_TOKEN`. The API sets the bot's menu button itself at startup, so nothing else is configured in BotFather.
+
+### 2. API on Render
+New Web Service from this repo, root directory = repo root.
+
+| Setting | Value |
+|---|---|
+| Build command | `npm ci --include=dev && npm run build -w apps/api` |
+| Start command | `npm run start -w apps/api` |
+| Health check path | `/health` |
+| `NODE_VERSION` | `22` |
+
+Environment variables: `NODE_ENV=production`, `DATABASE_URL` (transaction pooler, port 6543), `BOT_TOKEN`, `WEB_ORIGIN` (your Vercel URL, no trailing slash), `BOT_MODE=webhook`, `MINI_APP_URL` (your Vercel URL), `API_PUBLIC_URL` (this service's URL), `TELEGRAM_WEBHOOK_SECRET` (random, 16+ characters). Render sets `PORT`. Do not set `DEV_AUTH_BYPASS`.
+
+Apply migrations from your own machine against the same Supabase project: `npm run db:migrate`.
+
+After the first deploy, register the webhook from your machine (with `API_PUBLIC_URL` and `TELEGRAM_WEBHOOK_SECRET` in your `.env`): `npm run bot:webhook`. To go back to local polling: `npm run bot:webhook -- delete`.
+
+Free Render instances sleep when idle and take up to a minute to wake. Ping `/health` every 10 minutes (any uptime monitor) before and during judging.
+
+### 3. Web on Vercel
+Import the repo, set **Root Directory** to `apps/web`, and add `NEXT_PUBLIC_API_URL` (your Render URL). Redeploy after changing it, because it is baked in at build time.
+
+### 4. Check it
+Open your bot in Telegram, send `/start`, tap the button (or the menu button). The page shows "Hi, <your first name>". Opened in a normal browser it shows "Open this app from Telegram."
+
+For local testing inside Telegram you need public HTTPS URLs for the web app and the API (for example `cloudflared tunnel --url http://localhost:3000`), then set `MINI_APP_URL`, `WEB_ORIGIN` and `NEXT_PUBLIC_API_URL` to those and use `BOT_MODE=polling`.
