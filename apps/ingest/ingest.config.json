@@ -15,6 +15,10 @@
     "databaseAttempts": 5,
     "databaseFirstWaitSeconds": 2
   },
+  "sites": {
+    "addiyon": { "maxListings": 200 },
+    "foyat": { "maxPages": 10 }
+  },
   "telegram": {
     "channels": [
       { "username": "dagilaptop", "storeName": null },

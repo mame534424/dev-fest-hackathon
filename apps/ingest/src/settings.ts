@@ -45,6 +45,16 @@ const settingsSchema = z.strictObject({
       databaseFirstWaitSeconds: z.number().min(0).default(2),
     })
     .prefault({}),
+  // Websites. Leave one out to stop reading it.
+  sites: z
+    .strictObject({
+      // Newest adverts looked at in one run. Each new one is a page to read and a post for Gemini.
+      addiyon: z.strictObject({ maxListings: z.number().int().min(1).max(1000).default(200) }).optional(),
+      // The shop's own Telegram channel, so that a laptop on both is one listing. Null if it has none.
+      dagicomputers: z.strictObject({ telegramChannel: channelSchema.shape.username.nullable().default(null) }).optional(),
+      foyat: z.strictObject({ maxPages: z.number().int().min(1).max(50).default(10) }).optional(),
+    })
+    .prefault({}),
   telegram: z.strictObject({
     channels: z
       .array(channelSchema)
