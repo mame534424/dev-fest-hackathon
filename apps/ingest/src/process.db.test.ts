@@ -70,6 +70,24 @@ describe.skipIf(!testDatabaseUrl)("processPending with a real database", () => {
     expect(new Set(rows.map((r) => r.product_id)).size).toBe(1);
   });
 
+  it("never shows one advert's screen size or graphics card on another", async () => {
+    const specs = async () => (await db.query("SELECT specs FROM products")).rows;
+    const full = { ...g5, screen_in: 14, gpu: "NVIDIA RTX 3050" };
+    const advert = `${text("45,000")} 14 inch NVIDIA RTX 3050`;
+    await addPost(advert, 20);
+    await addPost(advert.replace("NVIDIA ", ""), 20, "shop_b");
+    await process(new FakeLlm([answer({ ...full, price_etb: 45000 }), answer({ ...full, gpu: "RTX 3050", price_etb: 45000 })]));
+    expect(await specs()).toEqual([{ specs: { cpu: "i5-8350U", ram_gb: 16, storage_gb: 256, screen_in: 14, gpu: "NVIDIA RTX 3050" } }]);
+
+    await addPost(advert.replace("14 inch", "14.1 inch"), 21, "shop_c");
+    await process(new FakeLlm([answer({ ...full, screen_in: 14.1, price_etb: 45000 })]));
+    expect(await specs()).toEqual([{ specs: { cpu: "i5-8350U", ram_gb: 16, storage_gb: 256, gpu: "NVIDIA RTX 3050" } }]);
+
+    await addPost(`${text("45,000")} RTX 3050 Ti`, 21, "shop_d");
+    await process(new FakeLlm([answer({ ...g5, gpu: "RTX 3050 Ti", price_etb: 45000 })]));
+    expect(await specs()).toEqual([{ specs: { cpu: "i5-8350U", ram_gb: 16, storage_gb: 256 } }]);
+  });
+
   it("a sold post marks the listing SOLD", async () => {
     await addPost(text("45,000"), 20);
     await addPost(`SOLD ${text("45,000")}`, 21);
