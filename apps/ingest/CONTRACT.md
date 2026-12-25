@@ -28,7 +28,17 @@ One row per model and configuration. Find it by `identity_key`, create it if mis
 | PHONE | `phone\|brand\|model\|ram_gb\|storage_gb` | `phone\|samsung\|galaxy a54\|8\|128` |
 | TV | `tv\|brand\|model\|screen_in\|resolution` | `tv\|lg\|43um7000\|43\|4k` |
 
-"840g5", "EliteBook 840 G5" and "HP 840 G5" must all give the same key. Test this. `specs` is JSON: laptop (cpu, ram_gb, storage_gb, gpu, screen_in), phone (ram_gb, storage_gb, camera_mp, battery_mah), TV (screen_in, resolution, smart).
+"840g5", "EliteBook 840 G5" and "HP 840 G5" must all give the same key. Test this.
+
+How the key parts are written (`src/normalize.ts`):
+- Brand: a known maker name (`hp`, `dell`, `lenovo`, ...), also worked out from a series name ("ThinkPad" is Lenovo).
+- Laptop model: fillers such as "laptop" and the graphics card are removed ("TUF F15 RTX 3060" is `tuf f15`). Exception: "Surface Laptop 4" keeps "laptop".
+- CPU: the exact part when the post gives it (`i5-8350u`, `ryzen 5 5600u`, `m1 pro`), else the generation (`i5 gen 8`), else the family (`i5`).
+- Storage: GB as a number; 1 TB is `1024`.
+
+When in doubt two keys stay apart: a duplicate product is a smaller mistake than mixing two different ones. So the same laptop gets two keys when one post gives the exact CPU and another only the generation. The backend must not assume one product per model.
+
+`specs` is JSON: laptop (cpu, ram_gb, storage_gb, gpu, screen_in), phone (ram_gb, storage_gb, camera_mp, battery_mah), TV (screen_in, resolution, smart). `ram_gb`, `storage_gb` and `screen_in` are numbers. A spec the post does not state is left out of the object, so a missing key means unknown.
 
 ### stores
 Only when the channel or site clearly is a business, from a configured list. Otherwise `listings.store_id` stays null. Never create a store for a private person.
@@ -40,8 +50,9 @@ One offer of a product. Always set `seller_key`.
 |---|---|
 | price_etb | integer ETB, or null if the post has no price. A null price never matches a budget search |
 | price_negotiable | true for "negotiable". Then price may be null |
-| condition | `NEW`, `USED`, `REFURBISHED`, `UNKNOWN` |
+| condition | `NEW`, `USED`, `REFURBISHED`, `UNKNOWN`. Set to `NEW` or `USED` only when the post says so. `UNKNOWN` is the usual case (100 of the first 106 listings), so the backend treats it as "not stated", never as a mismatch |
 | availability | `ACTIVE` when seen in a post; `SOLD` only if the post itself says sold, also when it was edited to say so; `UNAVAILABLE` when an edited post no longer offers the item; a missing post proves nothing |
+| price_history | JSON list `[{"price_etb": 45000, "seen_at": "<time>"}]` of earlier prices of this listing, or null. Added when the same seller's price changes |
 | posted_at | the post date, or null. The backend labels freshness from it |
 | seller_claims | JSON of what the seller says ("battery 90%", "like new"). Kept apart from facts |
 | embedding, embedding_model | see "Embeddings" |
@@ -104,23 +115,33 @@ WHERE listings.posted_at IS NULL OR EXCLUDED.posted_at IS NULL OR EXCLUDED.poste
 
 Do the product and listing writes for one post in one transaction. One bad post or source never stops the run.
 
+One post that names the same product and condition twice gives one listing (the first one with a price), because the table holds one listing per seller, product and condition and two would look like a price change. When an edited post no longer offers something it did before, the listings that came from it are retired (`SOLD` if the post says sold, else `UNAVAILABLE`). Nothing is deleted.
+
 ## Embeddings
 
-768 numbers per listing, model name in `embedding_model`. The backend embeds the user's query with the same model, so use the model in `GEMINI_EMBED_MODEL` and `EMBEDDING_DIM=768`.
+**Agreed model: `gemini-embedding-2`, 768 dimensions** (`GEMINI_EMBED_MODEL`, `EMBEDDING_DIM=768`). Vectors from different models cannot be compared (they score about 0 against each other, with no error), so ingestion and the backend must use the same model. Rows store the model name in `embedding_model`; the backend only ranks rows whose `embedding_model` equals its own setting.
 
-Both sides must frame the text the same way (`src/framing.ts` here, `apps/api/src/ai/embedding.ts` in the backend):
+The text of a listing is built from the clean fields only (`buildEmbeddingText`): brand, model and category noun, CPU, RAM, storage, GPU, screen size, condition. Never the post text, price, location or anything about the seller. Unknown values are left out.
+
+Both sides must frame the text the same way (`src/framing.ts` here, `apps/api/src/ai/embedding.ts` in the backend). If the two differ, search gets worse without any error:
 
 | Model | Listing text | Query text | Task type |
 |---|---|---|---|
 | `gemini-embedding-2` | `title: none \| text: <text>` | `task: search result \| query: <text>` | none, the model rejects it |
 | `gemini-embedding-001` | `<text>` | `<text>` | `RETRIEVAL_DOCUMENT` for listings, `RETRIEVAL_QUERY` for queries |
 
-If the framing changes, run `npm run embed -- --all`: the model name stays the same, so old vectors are not replaced by themselves.
- A failed embedding leaves the column null (search still works with SQL filters).
+Search uses cosine distance (`<=>`), so vectors do not need to be unit length.
+
+If the framing or the text builder changes, run `npm run embed -- --all`: the model name stays the same, so old vectors are not replaced by themselves. A failed embedding leaves the column null (search still works with SQL filters).
 
 ```sql
 UPDATE listings SET embedding = $1::vector, embedding_model = $2 WHERE id = $3;  -- $1 like '[0.01,-0.2,...]'
 ```
+
+## Databases
+- Tests of the backend and the UI run against the ingestion teammate's database. Showcase and production use Supabase, where the pipeline is run once the app works. Both have the same migrations, so only `DATABASE_URL` changes.
+- Do not run `db:seed` against a database used for demos.
+- Credentials are shared privately, never put in the repo, docs or logs, and rotated after the hackathon.
 
 ## Rules (from agent.md)
 - Remove phone numbers, `@handles` and personal `t.me/` links before saving or sending text to a model. Keep prices like "45,000".

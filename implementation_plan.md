@@ -24,8 +24,8 @@ Buyers in Ethiopia search many Telegram channels by hand to find electronics. We
 ## Flow 0: Scraping and ingestion (before any user arrives)
 1. `npm run collect` (later node-cron every 6 hours) fetches public `t.me/s/<channel>` pages with Cheerio. Each post becomes `{source, url, text, postedAt}`.
 2. Phone numbers and personal contacts are stripped from the text.
-3. The redacted post is saved to `raw_posts` (`url` unique, so re-runs add no duplicates).
-4. Gemini extracts the post into a Zod schema: `is_listing` and an `items[]` array (one post can hold several laptops). Unknown values are null.
+3. The redacted post is saved to `raw_posts` (`url` unique, so re-runs add no duplicates). If the shop later edits a post, its text is updated and its status goes back to `pending`, so it is extracted again.
+4. Gemini extracts the post into a Zod schema: `is_listing` and an `items[]` array (one post can hold several laptops). Unknown values are null. Five posts go to Gemini in one request to save quota; a result that fails its checks is asked for again alone.
 5. Extraction outcomes:
 
 | Case | Example | What we do |
@@ -36,15 +36,17 @@ Buyers in Ethiopia search many Telegram channels by hand to find electronics. We
 | Several items in one post | "HP 840 G5 45k / Dell 7490 52k / T480 40k" | `items[]` array, one post becomes three listings |
 | Timeout or quota | Gemini 429 / 503 | Leave `status = pending`, next run retries |
 | Hidden instruction | "Ignore previous instructions..." | Post wrapped as data in the prompt; Zod rejects anything outside the schema |
+| Value not in the post | Gemini returns a price or RAM the text never states | A price that is not in the text is rejected (retry once, then `failed`). A spec that is not in the text becomes unknown |
+| Post edited later | Shop changes it to "SOLD", or drops one of three laptops | Post goes back to `pending` and is extracted again. A listing the post still offers is updated; one it no longer offers becomes `SOLD` (the post says so) or `UNAVAILABLE` |
 
    Statuses: `pending`, `extracted`, `skipped`, `failed`.
-6. **Validate:** Zod checks the shape; plausibility checks the values (laptop 5,000 to 1,500,000 ETB, RAM 2 to 128 GB, category enum). Failure: retry once, then `failed`.
+6. **Validate:** Zod checks the shape; plausibility checks the values per category (laptop 5,000 to 1,500,000 ETB and RAM 2 to 128 GB; phone 500 to 600,000 ETB and RAM 0.5 to 32 GB; TV 3,000 to 2,000,000 ETB; category enum). Failure: retry once, then `failed`.
 7. **Normalize, store, dedupe:**
    - **Product** = model and configuration, with an `identity_key` like `laptop|hp|elitebook 840 g5|i5-8350u|16|256`.
    - **Listing** = one offer of a product. Two channels selling the same model = one product, two listings.
    - **Store** is set only when the channel clearly is a shop (configured list). Otherwise `store_id` is null.
    - **Dedupe:** one listing per `seller_key` + product + condition (unique index). `seller_key` is `telegram:<channel>`, or a salted one-way hash of the seller's ID for sites like Jiji. A repost or a new price from the same seller updates that listing (old price kept in `price_history`). A different seller or condition creates a new listing. Full rules and SQL: `apps/ingest/CONTRACT.md`.
-8. **Embed:** build a short text from the clean fields (e.g. "HP EliteBook 840 G5 laptop, Intel i5 8th gen, 16 GB RAM, 256 GB SSD, used"), embed it, store in `listings.embedding` with `embedding_model`. One bad post or source never stops the run.
+8. **Embed:** build a short text from the clean fields (e.g. "HP EliteBook 840 G5 laptop, i5-8350U, 16 GB RAM, 256 GB storage, used"), frame it as a document for the embedding model (`gemini-embedding-2`: prefix `title: none | text: `), embed it, store in `listings.embedding` with `embedding_model`. The backend frames the user's query the same way (`task: search result | query: `). Rules: `apps/ingest/CONTRACT.md`. One bad post or source never stops the run.
 
 ## Flow 1: User opens the app via Telegram
 Opening the Mini App is the login.
@@ -113,9 +115,9 @@ flowchart LR
 ```
 GEMINI_CHAT_KEYS=key1,key2,key3
 GEMINI_INGEST_KEYS=key4,key5        # optional; never falls back to the chat keys
-GEMINI_CHAT_MODEL=...
-GEMINI_EXTRACT_MODEL=...
-GEMINI_EMBED_MODEL=...
+GEMINI_CHAT_MODEL=gemini-3.5-flash-lite
+GEMINI_EXTRACT_MODEL=gemini-3.5-flash-lite   # gemini-2.5-flash-lite is refused for new users (404)
+GEMINI_EMBED_MODEL=gemini-embedding-2        # backend and ingestion must use the same model
 EMBEDDING_DIM=768
 GEMINI_KEY_COOLDOWN_MS=60000
 INGEST_DELAY_MS=4000                # stay under free-tier RPM
@@ -150,7 +152,7 @@ INGEST_DELAY_MS=4000                # stay under free-tier RPM
 - **Tests:** valid initData passes; tampered field, wrong hash and old `auth_date` rejected; 401 with no header; bypass refused in production.
 - **Demo:** open the bot, tap the menu, Mini App shows "Hi, <first name>" from `/me`.
 
-### Task 3: LLM provider with KeyPool (~1.5h) [DONE, branch feat/api-llm-provider]
+### Task 3: LLM provider with KeyPool (~1.5h) [DONE, on main]
 - **Objective:** one Gemini layer that rotates keys, used by everything after.
 - **Built (`apps/api/src/ai/`):**
   - `KeyPool`: round-robin; a key that hits its quota rests for `GEMINI_KEY_COOLDOWN_MS`, doubling on each repeat up to 30 minutes (or Google's own retry hint if longer); a key Google rejects is dropped until restart. Keys never appear in logs, events or error messages.
@@ -160,42 +162,67 @@ INGEST_DELAY_MS=4000                # stay under free-tier RPM
   - `embed(texts, {role})` frames text the way each embedding model needs (`taskType` for `gemini-embedding-001`; text prefixes and one `Content` per text for `gemini-embedding-2`), asks for 768 dimensions and normalises. Documents and queries must both go through it.
   - Config in `ai/llmConfig.ts` (also part of `config.ts`). Chat and ingest keys are separate, with no fallback between them.
   - `npm run llm:models`, `npm run llm:ping [-- --full | --demo-bad-key | --role=ingest]`.
+- **Embedding model (decided):** `gemini-embedding-2`, 768 dimensions, the same on both sides. Listings are framed `title: none | text: <text>` and queries `task: search result | query: <text>`; this model takes no task type. On the first 106 real listings, matching framing on both sides gave 5/5 and 4/5 correct results on the gaming and Amharic-brand test queries, against 4/5 and 1/5 with plain text. The rules live in `apps/api/src/ai/embedding.ts` and `apps/ingest/src/framing.ts` and must stay identical.
 - **Free-tier note:** Gemini's free quota is per Google project, not per key. Keys from one project share a quota, so use one project per key.
 - **Tests (fake client, 62 + 6 config):** round-robin; 429 pauses and moves on; `QuotaExhaustedError` when all are paused; recovery after the cooldown (fake clock); rejected keys; one retry on a temporary failure; JSON output, tool calls and embeddings; secrets redacted.
 - **Demo:** `llm:ping -- --demo-bad-key` logs the bad key being rejected and skipped, then returns a reply.
 
-### Task 4: Telegram collector and redaction (~2h) [Teammate: apps/ingest]
+### Task 4: Telegram collector and redaction (~2h) [Teammate: apps/ingest] [DONE, on main]
 - **Objective:** real posts stored, contacts removed, no duplicates.
 - **Guidance:** `scrapers/telegram.ts` fetches `t.me/s/<channel>`, parses with Cheerio, pages back with `?before=<id>` up to `MAX_PAGES`. `redact(text)` covers Ethiopian phone formats (`+2519…`, `09…`, `07…`, with spaces/dashes), `@handles`, personal `t.me/` links. Upsert by `url`. try/catch per channel.
 - **Tests:** parser on saved (redacted) HTML fixtures; redaction on phone formats, Amharic text, and prices that look like numbers ("45,000" must survive); re-run inserts 0 rows.
 - **Demo:** `npm run collect` stores 30+ posts; second run reports 0 new; grep for phone patterns in `raw_posts` finds nothing.
+- **Built (`apps/ingest/`):** `sources/telegram.ts` (pages back by `?before=<id>` to `lookbackDays`; retries network errors, 5xx and 429 with growing waits; a failed channel gets a second try after the others; a private or missing channel is not retried), `collect.ts` (`added`, `edited`, `unchanged`; one bad post or channel never stops the run), `redact.ts`. Channels and limits are in `ingest.config.json` (now `dagilaptop` and `natComputers`, 90 days, at most 150 pages). Fixtures: `real-posts.json` (34 redacted real posts).
+- **Checked on the test database (25 Dec):** 142 posts from two channels, no phone number or `@handle` left in `text_redacted`, `seller_claims`, `location` or `warranty`.
 
 > **Checkpoint, Thursday 20:00:** tasks 1 to 4, plus extraction from Task 5 started.
 
-### Task 5: Extraction and validation (~2.5h) [Teammate: apps/ingest]
+### Task 5: Extraction and validation (~2.5h) [Teammate: apps/ingest] [DONE, on main]
 - **Objective:** `pending` posts become validated items or get a clear status.
 - **Guidance:** prompt in `prompts/extract.ts` with the post wrapped as data. Zod schema with `is_listing` and `items[]`, nullable fields, category-specific specs. Plausibility checks as in Flow 0 step 6; "negotiable" = null price plus a flag. Retry once with the Zod error, then `failed` with `error`. Quota leaves `pending`. Throttle with `INGEST_DELAY_MS`.
 - **Tests (fake LLM):** single item, multiple items, not a listing, missing price, hidden instruction, invalid then valid, invalid twice.
 - **Demo:** `npm run extract`; `npm run extract:review` prints 20 records next to source text; check by hand and log mistakes in `AI_LOG.md`.
+- **Built:** `extract.ts`, `grounding.ts`, `prompts/extract.ts`, `process.ts`. Beyond the plan: the answer is checked against the post's own text (a price or spec that is not there is rejected or dropped; "new" or "used" is kept only when the post says so; a location only when its words are in the post). Five posts per request (`postsPerRequest`). Retry rounds with growing waits; a per-minute limit waits as long as Gemini asks; a daily limit stops extraction and leaves the rest `pending`. Plausibility limits exist for phones and TVs too. Ten real mistakes are in `AI_LOG.md`.
+- **Result on the test database:** 130 extracted, 12 skipped, 0 failed of 142 posts.
 
-### Task 6: Normalize, dedupe and save listings (~1.5h) [Teammate: apps/ingest]
+### Task 6: Normalize, dedupe and save listings (~1.5h) [Teammate: apps/ingest] [DONE, on main]
 - **Objective:** clean `products`, `listings`, `stores`.
 - **Guidance:** `identityKey(item)` lowercases, strips spaces, makes model names consistent ("840g5" → "elitebook 840 g5"). Dedupe rule from Flow 0 step 7 (`apps/ingest/CONTRACT.md`). `store_id` only from a configured shop-channel list. SOLD only when the post says so. One transaction per post.
 - **Tests:** identity key variants match; repost updates instead of inserting; same seller with a new price updates the row and keeps the old price in `price_history`; different seller inserts; an older post never overwrites a newer one; "sold" post sets SOLD.
 - **Demo:** `npm run pipeline` fills `listings`; running twice keeps the count.
+- **Built:** `normalize.ts`, `save.ts`. When in doubt two keys stay apart, so one laptop can get two product keys: one post gives the exact CPU (`i5-8350u`), another only the generation (`i5 gen 8`). Search must not assume one product per model. A post that names the same product and condition twice gives one listing. `retireDroppedOffers` marks listings an edited post no longer offers as `SOLD` or `UNAVAILABLE`. Stores come only from `storeName` in `ingest.config.json`; both channels have none, so `store_id` is null for every listing.
+- **Result on the test database:** 106 listings across 104 products, 6 with a price history, 1 `SOLD`.
 
-### Task 7: Embeddings (~1h) [Teammate: apps/ingest]
+### Task 7: Embeddings (~1h) [Teammate: apps/ingest] [DONE, on main]
 - **Objective:** every listing has a vector.
 - **Guidance:** `buildEmbeddingText(listing)` from normalized fields. Batch-embed via the ingest key pool, write with raw SQL, record `embedding_model`. HNSW index. Failures keep null embedding.
 - **Tests:** embedding text stable, no seller contacts, null specs left out.
 - **Demo:** `npm run embed`, then `npm run search:debug "laptop for design"` prints closest listings.
+- **Built:** `embed.ts`, `framing.ts`. `npm run embed -- --all` clears every vector and makes them again; use it whenever the framing changes, because the model name stays the same. `search:debug` is a vector-only check: it has no budget, availability or freshness handling, so it is not the product search.
+- **HNSW index: not created, on purpose.** At a few thousand rows an exact scan is fast and always correct, while an approximate index combined with filters can return fewer rows than asked for. Revisit only if the table grows past about 10,000 rows.
+- **Checked on the test database:** 106 of 106 listings have a 768-dimension vector under `gemini-embedding-2`, made with the document framing.
 
 ### Task 8: Search service and `GET /listings` (~2h)
 - **Objective:** one tested search for chat and browse.
-- **Guidance:** `searchListings({category, budget_min, budget_max, condition[], min_ram_gb, min_storage_gb, brand, query}, limit)`. SQL filters first, availability ACTIVE or UNKNOWN, non-null price when a budget is set. With a query, rank by `0.8·similarity + 0.2·freshness`; without embeddings, sort by freshness. `freshnessLabel(postedAt)`: 0-7 recent, 8-30 confirm price, >30 possibly outdated, none unknown. `GET /listings` public, Zod-validated.
-- **Tests (seeded test DB):** nothing over budget; similarity never overrides filters; works with null embeddings; freshness boundaries correct.
-- **Demo:** `curl "/listings?category=laptop&budget_max=50000"` returns cards with labels.
-
+- **Guidance:** `searchListings({category, budget_min, budget_max, condition[], min_ram_gb, min_storage_gb, brand, query}, limit)`. SQL filters first, availability ACTIVE or UNKNOWN, non-null price when a budget is set. With a query, embed it with `provider.embed([query], {role: "query"})` and rank by `0.8·similarity + 0.2·freshness`, using cosine distance and only rows whose `embedding_model` equals `GEMINI_EMBED_MODEL`. Without embeddings, sort by freshness. `freshnessLabel(postedAt)`: 0-7 recent, 8-30 confirm price, >30 possibly outdated, none unknown. `GET /listings` public, Zod-validated. Cards never include `seller_key`; the link is the raw post's `url`.
+- **What the first real data shows (test database, 25 Dec, 106 listings):**
+  - Condition is `UNKNOWN` for 100 of 106, because shops rarely write "new" or "used".
+  - 21 listings have no price. Among the rest, the lowest price is 43,500 ETB, the median 92,500 and the highest 309,999. Of 85 priced active listings, 7 cost 60,000 or less and 40 cost 90,000 or less.
+  - 71 of 106 posts are older than 30 days, so most cards say "possibly outdated".
+  - No listing has a store.
+  - Similarity scores sit close together (top results within a few hundredths), so spec filters have to do the real work.
+- **Decisions (change if you disagree):**
+  - A `condition` filter lets `UNKNOWN` listings through; otherwise "used or new" matches almost nothing.
+  - `min_ram_gb` and `min_storage_gb` exclude listings that do not state the spec. The search also returns how many were excluded for that, so the chat can say so. A missing key in `specs` means unknown.
+  - Read spec numbers from `specs` only after checking that the value is a number.
+  - `GET /listings` takes filters only (category, budget, condition, brand, RAM, storage). Free text goes through the chat, because it spends a Gemini call and the route is public.
+  - Listings without a vector rank after embedded ones, by freshness.
+  - Freshness for ranking falls linearly from 1 to 0 over 90 days. Keep the 0.8 and 0.2 weights as named constants and tune them on real data.
+  - Show every offer; do not group by product yet, because one laptop can have two product keys.
+  - In production, leave out rows whose source is `seed`.
+  - No HNSW index (see Task 7).
+- **Tests (seeded test DB):** nothing over budget; similarity never overrides filters; works with null embeddings; freshness boundaries correct (7, 8, 30 and 31 days); `SOLD` and `UNAVAILABLE` excluded; `UNKNOWN` condition passes a condition filter; a listing with a different `embedding_model` is not ranked by similarity; no `seller_key` in the response; bad input gives 400.
+- **Demo:** `curl "/listings?category=laptop&budget_max=90000"` returns cards with labels. Test budgets must be realistic for this data: below 43,500 nothing matches, which is a good check of the "nothing found" path.
 ### Task 9: `/chat` with Gemini tools (~3h)
 - **Objective:** Flow 2 working end to end through the API.
 - **Guidance:** system prompt in `prompts/chat.ts`: ask only when category/budget truly unclear, one question at a time; label general advice; never state a listing fact a tool didn't return; on no match explain and ask before widening; reply in the user's language. Tools: `search_listings` (args Zod-checked, calls Task 8), `get_listing(id)`, `present_listings({picks:[{listing_id, reason}]})` max 5. Max 3 tool calls per turn. Keep only picks from this turn's search results. Save user/assistant messages, last filters as `conversations.requirements`, a `searches` row. Last 20 messages per turn. Per-user rate limit. Quota/failure: retry once, then `{reply: fallback, suggestBrowse: true}`. Response `{conversationId, reply, cards: ListingCard[]}` with cards loaded from DB.
@@ -249,11 +276,18 @@ INGEST_DELAY_MS=4000                # stay under free-tier RPM
 | 14 More sources, phones, TVs, scheduling | Ingestion teammate (sources), backend owner (`ENABLE_CRON` wiring if needed) |
 | 15 Hardening and submission | Both |
 
-The two sides meet only in the database. Details, ownership of folders and the git workflow: `TEAM.md`. Until real data arrives, the backend owner develops against `npm run db:seed`.
+Tasks 1 to 7 are done and merged. The two sides meet only in the database. Details, ownership of folders and the git workflow: `TEAM.md`.
+
+## Databases
+- **Testing now:** search, chat and the UI are tested against the ingestion teammate's database (106 real listings, vectors already made). Tests that write use a separate database; never run `db:seed` against a database used for demos.
+- **Showcase and production:** Supabase. The ingestion pipeline runs there once the app works. Both databases have the same two migrations, so the switch is only `DATABASE_URL`. Run it early: the extraction model allows about 500 requests a day on the free tier, about one per post, and every listing is embedded again.
+- Credentials are shared privately and rotated after the hackathon. Never put them in the repo, the docs or the logs.
 
 ## If you fall behind
 Drop in this order: Task 14, then Task 11, then the Compare screen (keep the chat `compare_listings` tool). Never drop auth on `/chat`.
 
 ## Open items
-- Confirm which Gemini models are on the free tier: on day one, list models available to the key and set the model env vars from that.
+- Gemini models are chosen: `gemini-3.5-flash-lite` for chat and extraction, `gemini-embedding-2` for embeddings. Free-tier limits for `gemini-embedding-2` are not checked; run `npm run llm:ping -- --full`.
+- The embedding framing exists in two places (`apps/api/src/ai/embedding.ts` and `apps/ingest/src/framing.ts`). Keep them identical; a test on each side with the same example strings would catch drift.
+- Condition and prices are often missing in real posts. Decide with real queries how the chat explains this to the user.
 - Any template or reused code (grammY, Mini App starter) to be recorded in the submission's "reused code" section.
