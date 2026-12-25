@@ -64,7 +64,9 @@ Unknown values are `null`, never guesses.
 | Source | Value |
 |---|---|
 | Telegram | `telegram:<channel>` (the channel is the seller) |
-| Sites with seller profiles (jiji) | `jiji:` + first 32 hex of HMAC-SHA256(`SELLER_KEY_SALT`, `jiji:<seller id>`) |
+| A site that names no seller (foyat) | `foyat:` + the same hash of the advert's own text, so an identical repost is one listing |
+| A shop's own website | the key of its Telegram channel, so the same laptop on both is one listing; without a channel, the hash |
+| Sites with seller profiles (jiji, addiyon) | `jiji:` + first 32 hex of HMAC-SHA256(`SELLER_KEY_SALT`, `jiji:<seller id>`) |
 
 Use `src/sellerKey.ts`. Never store the seller's name, profile URL or raw ID. The key is never shown to users or returned by the API. Keep `SELLER_KEY_SALT` secret and never change it after data exists.
 

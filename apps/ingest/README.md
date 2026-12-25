@@ -1,6 +1,6 @@
 # apps/ingest: scraping and ingestion (TypeScript)
 
-Reads public Telegram shop channels, cleans the posts and writes listings to the database. The backend reads what this writes. Column rules: [CONTRACT.md](./CONTRACT.md).
+Reads public Telegram shop channels and two classifieds sites, cleans the posts and writes listings to the database. The backend reads what this writes. Column rules: [CONTRACT.md](./CONTRACT.md).
 
 ## Setup
 ```bash
@@ -21,6 +21,9 @@ npm run db:migrate                   # backend owner's migrations, on your own d
 | Setting | Meaning |
 |---|---|
 | `telegram.channels` | Public channels. `username` can be a name, `@name` or `https://t.me/name`. Set `storeName` only when the channel clearly is a business, else `null` |
+| `sites.addiyon` | addiyon.com. `maxListings`: newest laptops looked at in one run. Each new one is a page to read and a post for Gemini |
+| `sites.foyat` | foyat.com. `maxPages`: list pages to read, about 24 laptops each |
+| `sites.dagicomputers` | dagicomputers.com, off: see "Websites". `telegramChannel`: the shop's own channel |
 | `scrapeEveryHours` | Time between scrapes for `npm run ingest:watch` (0.25 to 168) |
 | `lookbackDays` | How many days back to read |
 | `maxPagesPerChannel` | Safety cap; a page holds up to about 20 posts |
@@ -46,11 +49,22 @@ Posts skipped while a category was off stay skipped when you turn it on.
 Every command can be run again safely.
 
 ## How a post becomes a listing
-1. `sources/telegram.ts` reads `t.me/s/<channel>` and pages back to `lookbackDays`.
+1. The collectors in `sources/` read the adverts. `telegram.ts` reads `t.me/s/<channel>` and pages back to `lookbackDays`.
 2. `redact.ts` removes phone numbers, handles and links. The original text is never stored.
 3. `extract.ts` asks Gemini for JSON. The answer is checked against the post: a price that is not in the text is rejected (one retry, then `FAILED`), and a spec that is not in the text becomes unknown.
 4. `normalize.ts` builds the `identity_key`; `save.ts` runs the upsert from CONTRACT.md. Listings and post status are saved in one transaction.
 5. `embed.ts` embeds a short text made from the clean fields, framed as a document for the model in use. The backend embeds the user's query with the same model, framed as a query. The formats are in CONTRACT.md.
+
+## Websites
+`sources/site.ts` reads one page at a time with `INGEST_DELAY_MS` between requests, under its own name (`laptop-listings-reader`). It reads `robots.txt` first and never asks for a page it forbids. When a site shows a bot check or refuses, the run leaves it alone and says so; it never tries to get past.
+
+| Site | What is read | Limits |
+|---|---|---|
+| Addiyon | The newest laptops of the category, then each new advert's page: price, specs, condition, area, date. An advert is read again only when its price in the list changed | An advert that is taken down stays as it was |
+| Foyat | The list pages only: name, price, area. The adverts' own pages have a bot check, so they are not read | No date, seller or specs beyond the name |
+| Dagi Computers | Product pages changed inside `lookbackDays` | Switched off. The site answered our reader with a bot check on 25 December. The same shop's Telegram channel is read instead. To switch it on, add `"dagicomputers": { "telegramChannel": "dagilaptop" }` to `sites`, with the shop's agreement |
+
+Jiji and Engocha also use a bot check and are not read. Seller names, profile links and phone numbers are never stored.
 
 ## When something fails
 A run recovers by itself; nobody has to start it again or clean up. The numbers are in `retry` in `ingest.config.json`.
