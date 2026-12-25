@@ -49,8 +49,9 @@ export function saysUsed(text: string): boolean {
   return /\bu[sz]ed\b|\bsecond[ -]?hand\b|\bpre-?owned\b|ያገለገለ|ዩዝድ/iu.test(text);
 }
 
+/** "Addis" is Amharic for new, but "Addis Ababa" is only the city. */
 export function saysNew(text: string): boolean {
-  return /\bnew\b|\bsealed\b|\bpacked\b|አዲስ|\baddis\b|\badis\b/iu.test(text.replace(/new\s+arrivals?/giu, ""));
+  return /\bnew\b|\bsealed\b|\bpacked\b|አዲስ|\baddis\b|\badis\b/iu.test(text.replace(/new\s+arrivals?|\badd?is[\s,]*ab\w*/giu, ""));
 }
 
 /** True when the text names a laptop processor: "i5", "Ryzen 7", "Ultra 7", "M5Pro". */
