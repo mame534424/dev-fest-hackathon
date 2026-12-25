@@ -80,6 +80,17 @@ describe("identityKey", () => {
     expect(phone("Redmi", "Redmi Note 12")).toBe("phone|xiaomi|redmi note 12|unknown|unknown");
   });
 
+  it("reads the short names of phone price lists", () => {
+    const model = (brand: string, name: string) => normalizeProduct({ category: "PHONE", brand, model: name, specs: {} }).model;
+    expect(model("Samsung", "S23+5G")).toBe("Galaxy S23 Plus 5G");
+    expect(model("Samsung", "S24FE 5G")).toBe("Galaxy S24 FE 5G");
+    expect(model("Apple", "15ProMax")).toBe("iPhone 15 Pro Max");
+    expect(model("Honor", "X9D")).toBe("X9D");
+    expect(phone("Samsung", "Galaxy A 05s")).toBe(phone("Samsung", "A05s"));
+    for (const name of ["Galaxy Flip 7", "Z Flip7", "Flip 7"]) expect(phone("Samsung", name)).toBe(phone("Samsung", "Galaxy Z Flip 7"));
+    expect(phone("Samsung", "A17 5G")).not.toBe(phone("Samsung", "A17"));
+  });
+
   it("can't be broken by a | in the text", () => {
     expect(laptop("HP", "840 G5 | cheap").split("|")).toHaveLength(6);
   });

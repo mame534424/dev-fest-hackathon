@@ -87,13 +87,15 @@ function normalizeLaptopModel(brand: string | null, model: string): string {
 
 function normalizePhoneModel(brand: string | null, model: string): string {
   let m = model
+    .replace(/\+/g, " plus ") // before "S23+5G" is taken apart
     .replace(/([a-z])(\d)/g, "$1 $2").replace(/promax\b/g, "pro max").replace(/(\d)(pro|plus|ultra|max|mini|fe)\b/g, "$1 $2")
     .replace(/\b(\d+)\s*(?:gb|tb)\b/g, " ")
-    .replace(/\b([asmzfx]) (\d{1,3})\b/g, "$1$2") // Galaxy A54, S23
-    .replace(/\+/g, " plus").replace(words("smart ?phone|phone|dual sim"), " ")
+    .replace(/\b([a-z]) (\d{1,3}[a-z]?)\b/g, "$1$2") // Galaxy A54 and A05s, Honor X9d, Redmi K60
+    .replace(words("smart ?phone|phone|dual sim"), " ")
     .replace(/\s+/g, " ").trim();
   if (brand === "apple" && !m.startsWith("iphone")) m = `iphone ${m}`;
   if (brand === "samsung" && /^([asmzf]\d|note)/.test(m)) m = `galaxy ${m}`;
+  if (brand === "samsung") m = m.replace(/^galaxy (fold|flip)\b|^z? ?(fold|flip)\b/, (_all, a, b) => `galaxy z ${a ?? b}`);
   return m.replace(/\s+/g, " ").trim();
 }
 
@@ -124,7 +126,7 @@ function displayModel(model: string): string {
   const special: Record<string, string> = {
     elitebook: "EliteBook", probook: "ProBook", zbook: "ZBook", omnibook: "OmniBook", thinkpad: "ThinkPad", ideapad: "IdeaPad",
     thinkbook: "ThinkBook", macbook: "MacBook", vivobook: "VivoBook", zenbook: "ZenBook", iphone: "iPhone", xps: "XPS",
-    rog: "ROG", tuf: "TUF", loq: "LOQ",
+    rog: "ROG", tuf: "TUF", loq: "LOQ", se: "SE", fe: "FE", poco: "POCO",
   };
   return model.split(" ").map((w) => special[w] ?? (/\d/.test(w) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1))).join(" ");
 }
