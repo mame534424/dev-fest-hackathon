@@ -1,6 +1,8 @@
 // Compares one post per request with five, on posts that were already processed. Reads the database, never
 // writes to it: the result goes to the JSON file given as the argument. Run it again to continue after a quota stop.
 //   npm run compare:batch -w apps/ingest -- /path/outside/the/repo/compare.json
+// To test on other posts, add the earlier result files: their posts are left out.
+//   npm run compare:batch -w apps/ingest -- /path/compare-2.json /path/compare.json
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { geminiOptions, loadConfig } from "./config.ts";
 import { createDb } from "./db.ts";
@@ -20,6 +22,7 @@ interface State { posts: Post[]; order: number[]; one: Call[]; batch: Call[]; ag
 
 const file = process.argv[2];
 if (!file) throw new Error("Give the path of the result file");
+const used: string[] = process.argv.slice(3).flatMap((f) => (JSON.parse(readFileSync(f, "utf8")) as State).posts.map((p) => p.url));
 const config = loadConfig();
 const { categories, retry } = loadSettings();
 const llm = new GeminiLlm(geminiOptions(config));
@@ -47,11 +50,11 @@ async function choose(): Promise<Pick<State, "posts" | "order">> {
        SELECT r.id, r.url, r.channel, r.text_redacted AS text, count(l.id) AS items, coalesce(min(pr.brand || ' ' || pr.model), '') AS name,
               CASE WHEN r.status = 'SKIPPED' THEN 'skipped' WHEN count(l.id) > 1 THEN 'several' ELSE 'one' END AS kind
        FROM raw_posts r LEFT JOIN listings l ON l.raw_post_id = r.id LEFT JOIN products pr ON pr.id = l.product_id
-       WHERE r.source <> 'seed' AND (r.status = 'SKIPPED' OR (r.status = 'EXTRACTED' AND l.id IS NOT NULL)) GROUP BY r.id)
+       WHERE r.source <> 'seed' AND r.url <> ALL($2) AND (r.status = 'SKIPPED' OR (r.status = 'EXTRACTED' AND l.id IS NOT NULL)) GROUP BY r.id)
      SELECT id, url, channel, text, kind, name FROM (
        SELECT *, row_number() OVER (PARTITION BY kind, channel ORDER BY md5(url || $1)) AS turn FROM p) ranked
      ORDER BY turn, md5(channel || $1)`,
-    [SEED],
+    [SEED, used],
   );
   await db.end();
   const take = (kind: string, n: number) => (rows as Post[]).filter((r) => r.kind === kind).slice(0, n);
