@@ -6,9 +6,19 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "start": "tsx --env-file-if-exists=.env src/index.ts"
+    "start": "tsx --env-file-if-exists=.env src/index.ts",
+    "collect": "npm start -- collect",
+    "extract": "npm start -- extract",
+    "extract:review": "npm start -- review",
+    "embed": "npm start -- embed",
+    "search:debug": "npm start -- search",
+    "pipeline": "npm start -- pipeline",
+    "watch": "npm start -- watch",
+    "compare:batch": "tsx --env-file-if-exists=.env src/compareBatch.ts"
   },
   "dependencies": {
+    "@google/genai": "3.12.0",
+    "cheerio": "1.2.0",
     "pg": "8.23.1",
     "zod": "4.6.7"
   },

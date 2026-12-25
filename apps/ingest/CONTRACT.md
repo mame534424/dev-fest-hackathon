@@ -11,7 +11,7 @@ The schema is `apps/api/prisma/schema.prisma`. Only the backend owner changes it
 |---|---|
 | source | `telegram`, `jiji`, ... lowercase |
 | channel | Telegram channel username, else null |
-| url | unique. Inserting an existing url must add nothing (`ON CONFLICT (url) DO NOTHING`) |
+| url | unique. An existing url never adds a row. If the shop edited the post, `text_redacted` is updated and `status` goes back to `PENDING`; an unchanged post is left alone |
 | text_redacted | text after redaction. Never store the original text anywhere |
 | posted_at | the post's own date, or null |
 | seller_key | see "seller_key" below |
@@ -41,7 +41,7 @@ One offer of a product. Always set `seller_key`.
 | price_etb | integer ETB, or null if the post has no price. A null price never matches a budget search |
 | price_negotiable | true for "negotiable". Then price may be null |
 | condition | `NEW`, `USED`, `REFURBISHED`, `UNKNOWN` |
-| availability | `ACTIVE` when seen in a post; `SOLD` only if the post itself says sold; a missing post proves nothing |
+| availability | `ACTIVE` when seen in a post; `SOLD` only if the post itself says sold, also when it was edited to say so; `UNAVAILABLE` when an edited post no longer offers the item; a missing post proves nothing |
 | posted_at | the post date, or null. The backend labels freshness from it |
 | seller_claims | JSON of what the seller says ("battery 90%", "like new"). Kept apart from facts |
 | embedding, embedding_model | see "Embeddings" |
@@ -106,7 +106,17 @@ Do the product and listing writes for one post in one transaction. One bad post 
 
 ## Embeddings
 
-768 numbers per listing, model name in `embedding_model`. The backend embeds the user's query with the same model, so use the model in `GEMINI_EMBED_MODEL` and `EMBEDDING_DIM=768`. A failed embedding leaves the column null (search still works with SQL filters).
+768 numbers per listing, model name in `embedding_model`. The backend embeds the user's query with the same model, so use the model in `GEMINI_EMBED_MODEL` and `EMBEDDING_DIM=768`.
+
+Both sides must frame the text the same way (`src/framing.ts` here, `apps/api/src/ai/embedding.ts` in the backend):
+
+| Model | Listing text | Query text | Task type |
+|---|---|---|---|
+| `gemini-embedding-2` | `title: none \| text: <text>` | `task: search result \| query: <text>` | none, the model rejects it |
+| `gemini-embedding-001` | `<text>` | `<text>` | `RETRIEVAL_DOCUMENT` for listings, `RETRIEVAL_QUERY` for queries |
+
+If the framing changes, run `npm run embed -- --all`: the model name stays the same, so old vectors are not replaced by themselves.
+ A failed embedding leaves the column null (search still works with SQL filters).
 
 ```sql
 UPDATE listings SET embedding = $1::vector, embedding_model = $2 WHERE id = $3;  -- $1 like '[0.01,-0.2,...]'

@@ -1,33 +1,84 @@
 # apps/ingest: scraping and ingestion (TypeScript)
 
-Collects public listings, cleans them and writes them to the database. The backend reads what you write. Rules and column details: [CONTRACT.md](./CONTRACT.md).
+Reads public Telegram shop channels, cleans the posts and writes listings to the database. The backend reads what this writes. Column rules: [CONTRACT.md](./CONTRACT.md).
 
 ## Setup
 ```bash
-npm install                                  # from the repo root
-cp ../../.env.example .env                   # fill in DATABASE_URL, uncomment SELLER_KEY_SALT
-npm test -w apps/ingest                      # from the repo root
-npm run typecheck -w apps/ingest
-npm run ingest                               # runs src/index.ts
+npm install                          # from the repo root
+cp .env.example apps/ingest/.env     # fill in the values below
+npm run db:migrate                   # backend owner's migrations, on your own dev database
 ```
-Use your own dev database. Ask the backend owner to apply migrations (`npm run db:migrate`).
 
-## What is here
-| Path | What |
+| Variable in `.env` | Needed for |
 |---|---|
-| `src/contract.ts` | Zod schemas for collected posts and extracted items, the `Collector` interface |
-| `src/sellerKey.ts` | `telegramSellerKey()` and `hashedSellerKey()`, tested |
-| `src/config.ts` | Validates ingest environment variables at startup |
-| `src/sources/` | One file per source (`telegram.ts`, `jiji.ts`), each implementing `Collector` |
-| `fixtures/` | Saved, redacted sample pages and expected output for tests |
+| `DATABASE_URL` | everything |
+| `SELLER_KEY_SALT` | everything. At least 16 characters, never change it once data exists |
+| `GEMINI_INGEST_KEYS` | extract, embed. Comma-separated, never the chat keys |
+| `GEMINI_EXTRACT_MODEL` | extract. Any Gemini model with structured output |
+| `GEMINI_EMBED_MODEL` | embed. Must be the model the backend uses for search |
 
-## Your tasks (implementation_plan.md)
-- **Task 4:** Telegram collector (Cheerio, `t.me/s/<channel>`, `?before=<id>` paging) and `redact()`.
-- **Task 5:** extraction with Gemini JSON output, Zod validation, plausibility checks, statuses.
-- **Task 6:** `identityKey()`, store resolution, the dedupe upsert from CONTRACT.md.
-- **Task 7:** embeddings, written with raw SQL.
-- **Task 14 (stretch):** more sources (Jiji), phones and TVs, scheduling.
+## Choosing what to scrape: `ingest.config.json`
+| Setting | Meaning |
+|---|---|
+| `telegram.channels` | Public channels. `username` can be a name, `@name` or `https://t.me/name`. Set `storeName` only when the channel clearly is a business, else `null` |
+| `scrapeEveryHours` | Time between scrapes for `npm run ingest:watch` (0.25 to 168) |
+| `lookbackDays` | How many days back to read |
+| `maxPagesPerChannel` | Safety cap; a page holds up to about 20 posts |
+| `categories` | `LAPTOP`, `PHONE`, `TV`. Posts about anything else are skipped |
+| `postsPerRequest` | Posts sent to Gemini in one request (1 to 10). Set to 5; 1 when left out. Above 1 it saves quota; a result that fails its checks is asked for again alone |
+| `retry` | How a run recovers from failures, see below |
 
-## Needs from the backend owner
-- Task 3 (Gemini provider and key pool) is shared. Until it exists, call `@google/genai` directly with `GEMINI_INGEST_KEYS`.
-- Schema changes. Do not edit `apps/api/prisma/`.
+`ingest:watch` reads the channel list again on every run. Restart it after changing `scrapeEveryHours`.
+Posts skipped while a category was off stay skipped when you turn it on.
+
+## Commands (from the repo root)
+| Command | What it does |
+|---|---|
+| `npm run ingest:watch` | Runs the pipeline now and then on the interval, until stopped |
+| `npm run pipeline` | collect, extract and embed, once |
+| `npm run collect` | Saves new and edited posts to `raw_posts`, contacts removed |
+| `npm run extract` | Turns pending posts into products and listings |
+| `npm run embed` | Adds a vector to listings that have none |
+| `npm run embed -- --all` | Clears every vector and makes them again. If a quota stops it, `npm run embed` does the rest |
+| `npm run extract:review -- 20` | Prints posts next to their listings, for checking by hand |
+| `npm run search:debug -- "laptop for design"` | Closest listings to a sentence |
+
+Every command can be run again safely.
+
+## How a post becomes a listing
+1. `sources/telegram.ts` reads `t.me/s/<channel>` and pages back to `lookbackDays`.
+2. `redact.ts` removes phone numbers, handles and links. The original text is never stored.
+3. `extract.ts` asks Gemini for JSON. The answer is checked against the post: a price that is not in the text is rejected (one retry, then `FAILED`), and a spec that is not in the text becomes unknown.
+4. `normalize.ts` builds the `identity_key`; `save.ts` runs the upsert from CONTRACT.md. Listings and post status are saved in one transaction.
+5. `embed.ts` embeds a short text made from the clean fields, framed as a document for the model in use. The backend embeds the user's query with the same model, framed as a query. The formats are in CONTRACT.md.
+
+## When something fails
+A run recovers by itself; nobody has to start it again or clean up. The numbers are in `retry` in `ingest.config.json`.
+
+| Problem | What the run does |
+|---|---|
+| Telegram page: network error, 5xx or 429 | Up to `fetchAttempts` tries with growing waits, or the wait Telegram asks for. A channel that still fails gets a second try after the others, from the page where it stopped. A missing or private channel is not tried again |
+| Gemini timeout or server error | The post waits for the next round of the same run (`rounds`, with waits from `firstWaitSeconds` up to `maxWaitSeconds`). After the last round it stays `PENDING` for the next run |
+| Gemini's answer fails the checks | Asked again at once with the reasons, then in the later rounds. After that it stays `FAILED` with the reason, and later runs leave it alone. The checks are the same in every round |
+| Gemini's per-minute limit | Waits as long as Gemini asks, else `GEMINI_KEY_COOLDOWN_MS` |
+| Gemini's daily limit | Extraction stops and the rest stays `PENDING`; the next run continues |
+| Embedding batch fails | Tried again in smaller batches, at last one listing at a time |
+| Database connection lost | The statement or transaction runs again, up to `databaseAttempts` times, then the run fails |
+| Wrong key, unknown model, refused request | Stops at once with the reason. Waiting would not help |
+
+`ingest:watch` survives a failed run and tries again on the next interval. `npm run pipeline` and `ingest:watch` end each run with one `run finished` line: what was done, what is left and why.
+
+## Known limits
+- An edited post is read again only while it is inside `lookbackDays`.
+- A short "Sold out" reply does not name the product, so it changes nothing.
+- Prices that are only in a photo are saved as unknown.
+- Gemini's free tier allows 500 requests a day for `gemini-3.5-flash-lite`, about one per post. It resets at midnight Pacific time (11:00 in Addis Ababa in winter). A first run over more posts than that needs a second run the next day.
+
+## Tests
+```bash
+npm test -w apps/ingest
+TEST_DATABASE_URL=postgresql://... npm test -w apps/ingest   # also runs the database tests
+```
+The database tests need a Postgres server with pgvector where the user may create databases. Each test file uses its own temporary database. Without the variable they are skipped.
+
+`fixtures/telegram-page.html` is synthetic. `fixtures/real-posts.json` holds real public posts after redaction.
