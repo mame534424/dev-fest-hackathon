@@ -345,6 +345,16 @@ INGEST_DELAY_MS=4000                # stay under free-tier RPM
 - **Objective:** wider and fresher data without breaking anything.
 - **Guidance:** node-cron every 6 hours behind `ENABLE_CRON`. More channels in config; phone and TV spec schemas. Re-run all tests and both eval scripts.
 - **Demo:** a phone query returns phone cards and laptop tests still pass.
+- **Status (v1):** phones, TVs and `yawkalmobile` stay on `feat/phones` and are not in v1. `node-cron` is not used: a free Render instance sleeps after 15 minutes without incoming requests, so an in-process timer does not run reliably. Task 14.1 replaces it.
+
+### Task 14.1: Addiyon laptops in main, and a scheduled refresh on Render (v1, laptops only)
+- **Objective:** keep the demo data fresh from the sources already in the database (Telegram `dagilaptop`, `natComputers`, and Addiyon), laptops only, on the free Render plan.
+- **Part A, Addiyon into main [DONE, branch feat/addiyon-laptops]:** `feat/phones` merged only up to `10f418e`, the last commit before any phone code. Brings the shared page fetcher (`sources/http.ts`), the polite site reader (`sources/site.ts`, `robots.ts`: robots.txt first, one request at a time, stops at a bot check), the Addiyon laptop collector, and the fix that keeps a screen size or graphics card on a product only while every advert agrees. The Foyat and Dagi website collectors come with it but stay off (left out of `sites` in `ingest.config.json`). Config: `categories: ["LAPTOP"]`, `sites.addiyon.maxListings: 200`, the two Telegram channels. Left out on purpose: sold replies (`4ae6838`), newer seller claims replacing older ones (`ca257b1`), "Addis Ababa" not counting as new (`413ffd5`).
+- **Part A checks:** typecheck, all unit tests (API 322, ingest 197, web 36) and build pass. Before the first run on the demo database: back up `products`, `listings`, `raw_posts`; one `npm run pipeline` must report the existing Addiyon adverts as already saved. If it wants to read hundreds again, stop: `SELLER_KEY_SALT` or the text format differs from the data.
+- **Part B, trigger on Render:** `POST /internal/ingest` with an `X-Ingest-Secret` header (`INGEST_SECRET`, constant-time compare) answers 202 and starts `npm run pipeline -w apps/ingest` as a child process (killed after 45 minutes); 409 while a run is going (in-memory flag plus a Postgres advisory lock); 401 without the secret. `GET /internal/ingest/status` (same secret) returns running, start time, exit code and the last `run finished` line. Render gets `INGEST_SECRET`, `GEMINI_INGEST_KEYS` (never the chat keys), `GEMINI_EXTRACT_MODEL`, `GEMINI_EMBED_MODEL` and the same `SELLER_KEY_SALT` as the existing data. Tests: 401, 202, 409, status shape, with a fake child process.
+- **Part C, schedule:** cron-job.org calls `GET /health` every 10 minutes (Render counts only incoming traffic; Gemini and database calls do not keep it awake) and `POST /internal/ingest` every 6 hours (timezone Addis). README section and `.env.example` updated.
+- **Known v1 limits:** a run that is cut by a restart continues on the next one. Render may suspend a free service with unusually high outgoing traffic, so do not raise `maxListings` or add many channels. One service awake all month uses about 744 of the 750 free hours.
+- **Demo:** trigger a run, show the status endpoint and the `run finished` line, then a laptop search that includes an advert from that run.
 
 ### Task 15: Hardening and submission (Friday 18:00 to 20:00)
 - **Objective:** demo-ready submission.
@@ -358,6 +368,7 @@ INGEST_DELAY_MS=4000                # stay under free-tier RPM
 | 4 Collector and redaction, 5 Extraction, 6 Normalize and dedupe, 7 Embeddings | Ingestion teammate (`apps/ingest`) |
 | 8 Search and `/listings`, 9 `/chat`, 10 Chat UI and Browse, 11 History, 12 Amharic, 13 Compare | Backend and frontend owner |
 | 14 More sources, phones, TVs, scheduling | Ingestion teammate (sources), backend owner (`ENABLE_CRON` wiring if needed) |
+| 14.1 Addiyon in main, Render-triggered refresh (laptops) | Backend owner (Part A done without the teammate, he reviews `apps/ingest` changes later) |
 | 15 Hardening and submission | Both |
 
 Tasks 1 to 7 are done and merged. The two sides meet only in the database. Details, ownership of folders and the git workflow: `TEAM.md`.
