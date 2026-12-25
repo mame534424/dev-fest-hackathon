@@ -51,7 +51,7 @@ ON CONFLICT (seller_key, product_id, condition) DO UPDATE SET
   warranty         = COALESCE(EXCLUDED.warranty, listings.warranty),
   availability     = EXCLUDED.availability,
   posted_at        = COALESCE(EXCLUDED.posted_at, listings.posted_at),
-  seller_claims    = COALESCE(EXCLUDED.seller_claims, listings.seller_claims),
+  seller_claims    = EXCLUDED.seller_claims,
   last_seen_at     = now()
 WHERE listings.posted_at IS NULL OR EXCLUDED.posted_at IS NULL OR EXCLUDED.posted_at >= listings.posted_at
 RETURNING id, (xmax = 0) AS inserted`;

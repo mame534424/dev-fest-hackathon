@@ -88,6 +88,13 @@ describe.skipIf(!testDatabaseUrl)("processPending with a real database", () => {
     expect(await specs()).toEqual([{ specs: { cpu: "i5-8350U", ram_gb: 16, storage_gb: 256 } }]);
   });
 
+  it("a newer advert does not keep the claims of an older one", async () => {
+    await addPost(text("45,000"), 20);
+    await addPost(text("44,000"), 21);
+    await process(new FakeLlm([answer({ ...g5, price_etb: 45000, seller_claims: ["battery 90%"] }), answer({ ...g5, price_etb: 44000 })]));
+    expect(await listings()).toMatchObject([{ price_etb: 44000, seller_claims: null }]);
+  });
+
   it("a sold post marks the listing SOLD", async () => {
     await addPost(text("45,000"), 20);
     await addPost(`SOLD ${text("45,000")}`, 21);
