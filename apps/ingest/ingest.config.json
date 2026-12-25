@@ -17,7 +17,6 @@
   },
   "telegram": {
     "channels": [
-      { "username": "BKComputers", "storeName": null },
       { "username": "dagilaptop", "storeName": null },
       { "username": "natComputers", "storeName": null }
     ]
