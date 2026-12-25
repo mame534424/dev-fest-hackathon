@@ -112,7 +112,7 @@ flowchart LR
 
 ```
 GEMINI_CHAT_KEYS=key1,key2,key3
-GEMINI_INGEST_KEYS=key4,key5        # optional, falls back to chat keys
+GEMINI_INGEST_KEYS=key4,key5        # optional; never falls back to the chat keys
 GEMINI_CHAT_MODEL=...
 GEMINI_EXTRACT_MODEL=...
 GEMINI_EMBED_MODEL=...
@@ -150,11 +150,19 @@ INGEST_DELAY_MS=4000                # stay under free-tier RPM
 - **Tests:** valid initData passes; tampered field, wrong hash and old `auth_date` rejected; 401 with no header; bypass refused in production.
 - **Demo:** open the bot, tap the menu, Mini App shows "Hi, <first name>" from `/me`.
 
-### Task 3: LLM provider with KeyPool (~1.5h)
+### Task 3: LLM provider with KeyPool (~1.5h) [DONE, branch feat/api-llm-provider]
 - **Objective:** one Gemini layer that rotates keys, used by everything after.
-- **Guidance:** `LLMProvider` with `generateStructured`, `chatWithTools`, `embed`. `GeminiProvider` wraps `@google/genai` and receives a `KeyPool`. Classify errors as quota, timeout or invalid output; retry once on timeout. `npm run llm:ping`.
-- **Tests (fake client):** round-robin rotation; 429 pauses key and moves on; `QuotaExhaustedError` when all paused; paused key returns after cooldown (fake timers).
-- **Demo:** `llm:ping` with one invalid and one valid key logs the switch and returns a reply.
+- **Built (`apps/api/src/ai/`):**
+  - `KeyPool`: round-robin; a key that hits its quota rests for `GEMINI_KEY_COOLDOWN_MS`, doubling on each repeat up to 30 minutes (or Google's own retry hint if longer); a key Google rejects is dropped until restart. Keys never appear in logs, events or error messages.
+  - `classifyError`: quota (429), rejected key (invalid, revoked, 401/403), temporary (timeout, overload, 5xx), request error (4xx such as an unknown model), and unknown (our own bugs, passed through).
+  - `GeminiProvider` (`generateStructured`, `chatWithTools`, `embed`, `listModels`). A call rotates to the next key on quota or rejection, retries once on a temporary failure, and raises request errors at once. Errors: `QuotaExhaustedError`, `KeysRejectedError`, `LLMTransientError`, `LLMInvalidOutputError` (with `issues` for a retry prompt), `LLMRequestError`.
+  - `chatWithTools` is one model turn. The caller (Task 9) owns the tool loop and its 3-call limit. Gemini 3 "thought signatures" are kept on tool calls and sent back.
+  - `embed(texts, {role})` frames text the way each embedding model needs (`taskType` for `gemini-embedding-001`; text prefixes and one `Content` per text for `gemini-embedding-2`), asks for 768 dimensions and normalises. Documents and queries must both go through it.
+  - Config in `ai/llmConfig.ts` (also part of `config.ts`). Chat and ingest keys are separate, with no fallback between them.
+  - `npm run llm:models`, `npm run llm:ping [-- --full | --demo-bad-key | --role=ingest]`.
+- **Free-tier note:** Gemini's free quota is per Google project, not per key. Keys from one project share a quota, so use one project per key.
+- **Tests (fake client, 62 + 6 config):** round-robin; 429 pauses and moves on; `QuotaExhaustedError` when all are paused; recovery after the cooldown (fake clock); rejected keys; one retry on a temporary failure; JSON output, tool calls and embeddings; secrets redacted.
+- **Demo:** `llm:ping -- --demo-bad-key` logs the bad key being rejected and skipped, then returns a reply.
 
 ### Task 4: Telegram collector and redaction (~2h) [Teammate: apps/ingest]
 - **Objective:** real posts stored, contacts removed, no duplicates.
