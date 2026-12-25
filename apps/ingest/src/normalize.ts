@@ -35,13 +35,14 @@ const SERIES: [RegExp, string][] = [
 const squash = (s: string) => s.toLowerCase().replace(/[|"“”'’`,;:()[\]_]/g, " ").replace(/\s+/g, " ").trim();
 const words = (s: string) => new RegExp(String.raw`\b(?:${s})\b`, "g");
 
-function normalizeBrand(brand: string | null, model: string): string | null {
+function normalizeBrand(category: Category, brand: string | null, model: string): string | null {
   const b = brand ? squash(brand).replace(words("inc|computers?|laptops?|electronics"), "").replace(/\s+/g, " ").trim() : "";
   if (BRANDS[b]) return b === "hewlett packard" ? "hp" : b;
   // "Redmi", "ThinkPad" or "MacBook" given as the brand, or no brand at all.
   const text = `${b} ${model}`;
   for (const [pattern, maker] of SERIES) if (pattern.test(text)) return maker;
   const first = model.split(" ")[0] ?? "";
+  if (!b && category === "PHONE" && /^(?:[amf]\d{2}s?|s2\d)\b/.test(model)) return "samsung"; // "M17 5G:128/6" in a price list
   return b || (BRANDS[first] ? first : null);
 }
 
@@ -95,6 +96,7 @@ function normalizePhoneModel(brand: string | null, model: string): string {
     .replace(/\s+/g, " ").trim();
   if (brand === "apple" && !m.startsWith("iphone")) m = `iphone ${m}`;
   if (brand === "samsung" && /^([asmzf]\d|note)/.test(m)) m = `galaxy ${m}`;
+  if (brand === "samsung") m = m.replace(/^(galaxy s2[2-9].*) 5g$/, "$1"); // sold only with 5G, so "S22" is the same phone
   if (brand === "samsung") m = m.replace(/^galaxy (fold|flip)\b|^z? ?(fold|flip)\b/, (_all, a, b) => `galaxy z ${a ?? b}`);
   return m.replace(/\s+/g, " ").trim();
 }
@@ -133,7 +135,7 @@ function displayModel(model: string): string {
 
 export function normalizeProduct(item: Pick<ExtractedItem, "category" | "brand" | "model" | "specs">): NormalizedProduct {
   const rawModel = withSeriesFromBrand(item.brand, item.model ? squash(item.model) : "");
-  const brand = normalizeBrand(item.brand, rawModel);
+  const brand = normalizeBrand(item.category, item.brand, rawModel);
   const withoutBrand = brand ? rawModel.replace(new RegExp(String.raw`^(?:${brand}|hewlett packard)\b\s*`), "") : rawModel;
   const specs = { ...item.specs };
   if (typeof specs.storage_gb === "number") specs.storage_gb = normalizeStorage(specs.storage_gb);

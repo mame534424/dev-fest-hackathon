@@ -39,6 +39,16 @@ describe("phones", () => {
     const text = "Galaxy A17 5G battery 90%";
     expect(await read(text, answer(phone({ battery_mah: 90 })), answer(phone({})))).toMatchObject({ items: [{ specs: {} }] });
   });
+  it("does not take the city Addis Ababa for the word new", async () => {
+    const item = phone({ condition: "NEW" });
+    expect(await read("Galaxy A17 5G\nLocation: Bole, Addis Ababa", answer(item))).toMatchObject({ items: [{ condition: "UNKNOWN" }] });
+    expect(await read("Galaxy A17 5G addis, Addis Ababa", answer(item))).toMatchObject({ items: [{ condition: "NEW" }] });
+  });
+  it("keeps Redmi in the name when the advert has it", async () => {
+    const nine = phone({ brand: "Xiaomi", model: "9A" });
+    expect(await read("Redmi 9A 32GB\nBrand: Xiaomi\nModel: 9A", answer(nine))).toMatchObject({ items: [{ model: "Redmi 9A" }] });
+    expect(await read("Xiaomi 9A 32GB, also Redmi 9", answer(nine))).toMatchObject({ items: [{ model: "9A" }] });
+  });
   it.each([["New Packed", "NEW"], ["Uzed Phone", "USED"]])("%s is %s", async (words, condition) => {
     expect(await read(`Galaxy A17 5G ${words}`, answer(phone({ condition })))).toMatchObject({ items: [{ condition }] });
   });

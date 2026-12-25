@@ -51,8 +51,8 @@ const PHONE_RULES = `
 For phones:
 - A shop's price list has one phone per line, often without the brand: "A17 5G:128gb/6ram:42,500" is Samsung "Galaxy A17 5G", 6 GB RAM, 128 GB storage, 42500 birr. Return every line that names a phone, up to 80. "15ProMax:256gb" is Apple "iPhone 15 Pro Max". A dot can separate thousands: "24.000" is 24000.
 - "256/12", "12/256" and "256gb/12ram" all mean 12 GB RAM and 256 GB storage: the larger number is the storage.
-- model: keep "5G", "Plus", "Ultra", "FE" and "Pro Max". Leave out the storage, colour and SIM type. Put the SIM type ("eSIM", "2 SIM") in seller_claims.
-- condition: "packed" means NEW, "uzed" means USED.
+- model: keep "5G", "Plus", "Ultra", "FE" and "Pro Max", and series names such as "Redmi" and "POCO". Leave out the storage, colour and SIM type. Put the SIM type ("eSIM", "2 SIM") in seller_claims.
+- condition: "packed" means NEW, "uzed" means USED. A line that says "packed" is NEW also under a heading about used phones, and that heading is not its claim.
 - battery_mah: only a size in mAh. "Battery 90%" is its health and belongs in seller_claims. camera_mp: the main camera, only when megapixels are given.
 - A prize, a giveaway or a vote for one is not a phone for sale.`;
 

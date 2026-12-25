@@ -181,6 +181,13 @@ function onlyStatedSpecs(item: ModelItem, source: string): ModelItem {
   };
 }
 
+/** "Redmi 9A" listed under "Brand: Xiaomi, Model: 9A" comes back as "9A", which is not its name. */
+function withStatedSeries(model: string, source: string): string {
+  const name = model.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s*");
+  const series = new RegExp(`\\b(redmi|poco)\\s+${name}(?![\\p{L}\\d])`, "iu").exec(source)?.[1];
+  return series ? `${series} ${model}` : model;
+}
+
 function hasUnstatedSpec(item: ModelItem, source: string): boolean {
   const stated = onlyStatedSpecs(item, source);
   return SPECS[item.category].some((k) => stated[k] !== item[k] && item[k] !== "");
@@ -193,7 +200,7 @@ function toExtractedItem(item: ModelItem, source: string): ExtractedItem {
   return extractedItemSchema.parse({
     category: item.category,
     brand: item.brand || null,
-    model: item.model || null,
+    model: item.category === "PHONE" && item.model ? withStatedSeries(item.model, source) : item.model || null,
     specs: Object.fromEntries(SPECS[item.category].map((k) => [k, checked[k]]).filter(([, v]) => v !== null && v !== "")),
     condition: statedCondition(item.condition, source),
     priceEtb: item.price_etb,
