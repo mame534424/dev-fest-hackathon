@@ -2,6 +2,7 @@
 import { createHmac } from "node:crypto";
 import type { AppDeps } from "./app.ts";
 import type { StoredUser, UserStore } from "./db/userStore.ts";
+import type { SearchResult, SearchService } from "./search/searchListings.ts";
 
 export const TEST_BOT_TOKEN = "123456789:TEST_token_for_unit_tests_only_0123456789";
 
@@ -56,7 +57,20 @@ export function fakeUserStore(): UserStore & { users: StoredUser[] } {
   };
 }
 
-export function testDeps(overrides: Partial<AppDeps["config"]> = {}, userStore: UserStore = fakeUserStore()): AppDeps {
+/** A search that returns nothing; tests of other routes do not care about listings. */
+export const emptySearch: SearchService = async (filters) => ({
+  listings: [],
+  total: 0,
+  limit: filters.limit,
+  offset: filters.offset,
+  meta: { ranking: "freshness", rankingNote: null, conditionNotStated: null, hiddenBySpecUnknown: 0 },
+} satisfies SearchResult);
+
+export function testDeps(
+  overrides: Partial<AppDeps["config"]> = {},
+  userStore: UserStore = fakeUserStore(),
+  search: SearchService = emptySearch,
+): AppDeps {
   return {
     config: {
       NODE_ENV: "test",
@@ -67,5 +81,6 @@ export function testDeps(overrides: Partial<AppDeps["config"]> = {}, userStore: 
       ...overrides,
     },
     userStore,
+    search,
   };
 }

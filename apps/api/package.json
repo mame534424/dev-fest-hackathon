@@ -17,6 +17,7 @@
     "db:seed": "tsx --env-file-if-exists=../../.env --env-file-if-exists=.env src/scripts/seed.ts",
     "bot:webhook": "tsx --env-file-if-exists=../../.env --env-file-if-exists=.env src/scripts/set-webhook.ts",
     "llm:ping": "tsx --env-file-if-exists=../../.env --env-file-if-exists=.env src/scripts/llm-ping.ts",
+    "search": "tsx --env-file-if-exists=../../.env --env-file-if-exists=.env src/scripts/search.ts",
     "llm:models": "tsx --env-file-if-exists=../../.env --env-file-if-exists=.env src/scripts/llm-models.ts"
   },
   "dependencies": {
@@ -31,6 +32,8 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.4",
+    "@electric-sql/pglite-pgvector": "0.2.0",
     "@types/cors": "2.8.19",
     "@types/express": "5.0.6",
     "@types/node": "22.20.8",

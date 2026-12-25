@@ -29,6 +29,7 @@ For browser-only development without Telegram, set `DEV_AUTH_BYPASS=true` in `.e
 | `npm run ingest` | Run the ingestion entry point (`apps/ingest`) |
 | `npm run build` | Production build of both apps |
 | `npm run db:migrate` / `db:status` / `db:check` | Apply migrations / show status / verify tables |
+| `npm run search -- "gaming laptop" --max 90000` | Try the listing search from the terminal (flags: `--category --min --max --condition --ram --storage --brand --include-unstated --limit --offset --json`) |
 | `npm run llm:models` | List the Gemini models your keys can call (fill in `GEMINI_*_MODEL`) |
 | `npm run llm:ping` | Check Gemini works. `-- --full` also tests JSON, tools and embeddings; `-- --demo-bad-key` shows key rotation |
 | `npm run bot:webhook` | Register the Telegram webhook for the deployed API (`-- delete` removes it) |
@@ -75,3 +76,20 @@ All model calls go through `apps/api/src/ai/` (`GeminiProvider`). Set `GEMINI_CH
 - Keys rotate automatically: a key that hits its quota rests (60 s, doubling) and the call moves to the next key. Free-tier quota is per Google project, so create each key in a different project.
 - To change a key, edit the variable (locally, or on Render) and restart the API.
 - If every key is out of quota the provider throws `QuotaExhaustedError`; the chat (Task 9) turns that into a "try browsing" reply.
+
+## Search (`GET /listings`)
+
+One search serves Browse and, later, the chat (`apps/api/src/search/`). Filters are hard limits applied in SQL; a question only changes the order.
+
+```bash
+curl "$API/listings?category=laptop&budget_max=90000&min_ram_gb=16"          # public
+curl -H "Authorization: tma <initData>" "$API/listings?q=gaming%20laptop"   # a question needs the Telegram login
+```
+
+Parameters: `category` (laptop, phone, tv), `budget_min`, `budget_max` (birr), `condition` (new, used, refurbished; comma-separated), `min_ram_gb`, `min_storage_gb`, `brand`, `include_unstated_specs`, `q`, `limit` (max 50), `offset`.
+
+- A listing without a price never matches a budget.
+- A `condition` filter also returns listings that do not state a condition (most do not); `meta.conditionNotStated` counts them.
+- `min_ram_gb` / `min_storage_gb` leave out listings that do not state the spec; `meta.hiddenBySpecUnknown` counts them, and `include_unstated_specs=true` lets them through.
+- With `q`, `meta.ranking` is `semantic`. If the question cannot be embedded (no keys, quota) the results come newest-first and `meta.rankingNote` says why.
+- Sold and unavailable listings are never returned. The fake `db:seed` rows are left out in production.
