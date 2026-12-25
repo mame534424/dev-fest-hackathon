@@ -116,8 +116,8 @@ Tools given to the model:
 |---|---|
 | `search_listings(filters, query)` | Zod-checks the arguments, runs the search service (SQL filters, then vector rank), returns IDs and facts |
 | `get_listing(id)` | Returns one listing's facts |
+| `compare_listings(ids)` | Side-by-side facts for 2 to 5 listings already shown in this conversation, with what each advert does not state |
 | `present_listings({message, picks:[{listing_id, reason}]})` | Ends the reply: the message and up to five picks to show as cards |
-| `compare_listings(ids)` (Task 13) | Side-by-side facts for two or three listings |
 
 Saved requirements example (`conversations.requirements`, the latest filters used):
 
@@ -142,7 +142,12 @@ Freshness labels (our assumption): 0-7 days recent, 8-30 confirm price, over 30 
 
 ## 8. Compare
 
-Two or three listings, model names or pasted adverts. Show a side-by-side table, mark gaps unknown, give a verdict for the user's use, and list questions for the seller. Do not fetch arbitrary user URLs.
+Compare happens inside the chat; there is no Compare screen and no `/compare` route. The user names 2 to 5 listings already shown ("compare the Lenovo and the HP", "compare 1 and 3") and the model calls `compare_listings` with their ids.
+
+- The server accepts only ids this conversation has seen, re-reads their facts from the database, and lists what each advert does not state (price, condition, key specs, date).
+- The reply compares the facts that differ, calls every gap unknown, says which is better for the user's stated use and why, and ends with questions for the seller. The compared listings are shown as cards; a sold one is named as sold and never shown.
+- If a name fits several cards, the model compares the first one shown, says which models it compared and offers another.
+- Pasted adverts are not compared in v1.
 
 ## 9. Web research (stretch)
 
@@ -156,7 +161,6 @@ For model-specific questions, use search grounding. Show source links and label 
 | GET | /me | Yes |
 | GET | /listings | No (filters only); Yes with `q` (free-text question, 20 per user per minute) |
 | POST | /chat | Yes (5 messages per user per minute) |
-| POST | /compare | Yes |
 | GET | /history, /history/:id | Yes |
 | POST | /web-research (stretch) | Yes |
 
@@ -166,7 +170,7 @@ Verify Telegram `initData`: secret = HMAC_SHA256(key="WebAppData", BOT_TOKEN); c
 
 ## 12. Screens
 
-Home (ask box, browse, filters), results, product details, compare, history. Mobile first.
+Home (ask box, browse, filters), results, product details, history. Compare is part of the chat. Mobile first.
 
 ## 13. Failures
 

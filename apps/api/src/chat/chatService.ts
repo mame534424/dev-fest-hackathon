@@ -9,11 +9,14 @@ import type { ChatStore, SavedSearch, StoredCard, StoredMessage } from "./chatSt
 import { findLooseningAgainstAll } from "./guards.ts";
 import { removeStrayWords, strayWords } from "./strayLetters.ts";
 import {
+  compareListingsArgs,
   describeIssues,
+  KEY_SPEC_NAMES,
   dropNulls,
   getListingArgs,
   listingForModel,
   MAX_PICKS,
+  notStated,
   presentListingsArgs,
   searchListingsArgs,
   searchResultForModel,
@@ -221,7 +224,7 @@ async function runTurn(input: TurnInput): Promise<TurnOutcome> {
   /** Set after a text-only answer that followed a successful search: the next call must finish with present_listings. */
   let mustPresent = false;
   let strayLettersQuestioned = false;
-  /** Listings returned by searches in THIS reply (not earlier ones). */
+  /** Listings returned by searches, and available listings compared, in THIS reply (not earlier ones). */
   let foundThisTurn = 0;
 
   for (let step = 0; step < MAX_MODEL_STEPS; step++) {
@@ -307,8 +310,8 @@ async function runTurn(input: TurnInput): Promise<TurnOutcome> {
         continue;
       }
 
-      if (call.name !== "search_listings" && call.name !== "get_listing") {
-        respond({ error: `Unknown tool "${call.name}". Use search_listings, get_listing or present_listings.` });
+      if (call.name !== "search_listings" && call.name !== "get_listing" && call.name !== "compare_listings") {
+        respond({ error: `Unknown tool "${call.name}". Use search_listings, get_listing, compare_listings or present_listings.` });
         continue;
       }
       if (lookups >= MAX_LOOKUPS) {
@@ -320,6 +323,11 @@ async function runTurn(input: TurnInput): Promise<TurnOutcome> {
 
       if (call.name === "get_listing") {
         respond(await runGetListing(call, input.cards, known));
+      } else if (call.name === "compare_listings") {
+        const result = await runCompare(call, input.cards, known);
+        respond(result);
+        // Like a search: the compared listings should be shown as cards (Task 13 live check).
+        if (Array.isArray(result["listings"])) foundThisTurn += (result["listings"] as { available: boolean }[]).filter((l) => l.available).length;
       } else {
         const before = saved.length;
         respond(await runSearch(call, input.search, searchesThisTurn, saved, known, logger));
@@ -407,4 +415,29 @@ async function runGetListing(call: ToolCall, reader: ListingReader, known: Set<n
   if (!card) return { error: `Listing ${args.data.listing_id} no longer exists.` };
   const available = card.availability === "ACTIVE" || card.availability === "UNKNOWN";
   return { listing: listingForModel(card), available, ...(available ? {} : { note: "This listing is sold or no longer offered." }) };
+}
+
+/** Facts of 2 to 5 listings this conversation has seen, re-read from the database, gaps named. */
+async function runCompare(call: ToolCall, reader: ListingReader, known: Set<number>): Promise<Record<string, unknown>> {
+  const args = compareListingsArgs.safeParse(dropNulls(call.args));
+  if (!args.success) return { error: "Invalid arguments.", problems: describeIssues(args.error) };
+  const ids = args.data.listing_ids;
+  const unseen = ids.filter((listingId) => !known.has(listingId));
+  if (unseen.length > 0) {
+    return { error: `Listing(s) ${unseen.join(", ")} have not appeared in this conversation. Compare only listings from earlier cards or results.` };
+  }
+  const found = await reader.getCards(ids, { availableOnly: false });
+  const missing = ids.filter((listingId) => !found.has(listingId));
+  if (missing.length > 0) return { error: `Listing(s) ${missing.join(", ")} no longer exist.` };
+  return {
+    listings: ids.map((listingId) => {
+      const card = found.get(listingId)!;
+      const available = card.availability === "ACTIVE" || card.availability === "UNKNOWN";
+      const gaps = notStated(card);
+      // Unknown specs inline, next to that listing's own facts, so they are not mixed up between listings.
+      const specs = { ...card.specs, ...Object.fromEntries(gaps.filter((k) => k in KEY_SPEC_NAMES).map((k) => [k, "not stated"])) };
+      return { ...listingForModel(card), specs, available, not_stated: gaps };
+    }),
+    note: "not_stated lists what each advert does not say: call it unknown, never guess it. A listing with available false is sold or no longer offered.",
+  };
 }

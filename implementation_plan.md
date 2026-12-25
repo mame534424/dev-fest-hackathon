@@ -83,7 +83,7 @@ sequenceDiagram
 
 1. `POST /chat {conversationId, message}` goes through auth and the per-user rate limit.
 2. Server loads the last ~20 messages and saved requirements.
-3. Gemini gets the system prompt, history and tools: `search_listings(filters, query)`, `get_listing(id)`, `present_listings(picks)` (later `compare_listings(ids)`).
+3. Gemini gets the system prompt, history and tools: `search_listings(filters, query)`, `get_listing(id)`, `present_listings(picks)` and `compare_listings(ids)`.
 4. Gemini decides: answer directly (general advice, labelled), ask a clarifying question (only when category/budget truly unclear; if the user says "just show me", search and state assumptions), or search.
 5. Server runs the search. Hard constraints are enforced in SQL.
 6. Server drops any pick whose id wasn't returned by this turn's searches. Price, date, specs and link are rendered from the database.
@@ -327,11 +327,17 @@ INGEST_DELAY_MS=4000                # stay under free-tier RPM
   The final run used 41 model calls, about 9 s per message. There was one more run, which lost the database connection (DNS) after 12 messages; it is kept in the reports folder.
 - **Not verified:** a live Amharic chat inside Telegram on a phone after these changes. The spelling and naturalness of the Amharic text and of `apps/web/lib/i18n.ts` still need a native speaker's review. Results vary between runs, because the model is not deterministic.
 
-### Task 13: Compare (~2h)
-- **Objective:** paste 2-3 adverts or pick listings and get a decision.
-- **Guidance:** `compare_listings(ids)` tool in chat ("compare 1 and 3"). `POST /compare` takes pasted text, runs redaction and Task 5 extraction without saving, returns a side-by-side table with unknowns marked, a verdict for the user's use, and seller questions. Compare screen. Never fetch user URLs.
-- **Tests:** missing fields show unknown, not guessed; hidden instruction in pasted ad ignored; more than 3 inputs rejected.
-- **Demo:** paste two real adverts the team hasn't tried; get table and verdict.
+### Task 13: Compare (~1h) [branch feat/chat-compare]
+- **Objective:** in chat, the user asks to compare two or more listings already shown ("compare the Lenovo and the HP") and gets a clear answer on which is better for them and why.
+- **Guidance:** add a `compare_listings(ids)` tool to chat. It takes 2 to 5 listing ids from this conversation and returns their facts from the database. The reply compares price and key specs, marks missing facts as unknown, and picks the better one for the user's stated use. No separate Compare screen, no `/compare` route, no pasted adverts.
+- **Tests:** fewer than 2 or more than 5 ids rejected; an id not shown in this conversation rejected; missing fields shown as unknown, not guessed.
+- **Demo:** ask for laptops, then "compare the Lenovo and the HP", and get a comparison and verdict.
+- **Built:**
+  - `compare_listings({listing_ids})` in `apps/api/src/chat/tools.ts`, run in `chatService.ts`. It refuses fewer than 2, more than 5, the same id twice, and ids this conversation has not seen. Facts are re-read from the database. Each listing comes with `available` and `not_stated` (price, condition, the category's key specs, post date); missing specs also appear as "not stated" next to that listing's own specs. It counts as one of the 3 lookups per reply.
+  - The compared listings are shown as cards: a text-only answer after a comparison is asked again with only `present_listings` allowed. A sold listing is named as sold and never shown.
+  - Prompt rule 9: compare the facts that differ, call gaps unknown, give a verdict for the user's use (value for money if none given), end with questions for the seller. A comparison may be longer than four sentences.
+  - "The Lenovo" with two Lenovo cards: the model compares the first one shown and names the models it compared. Asking which one was tried first, but Gemini compared anyway in 4 of 4 live runs.
+- **Checked:** 6 new tests in `chatService.db.test.ts` (all 322 API tests pass). Live with Gemini on the test database: English, Amharic and "compare 1, 2 and 3" all called `compare_listings`, showed the compared cards, named unknown screen size, GPU and condition, and picked the ThinkPad T480S for programming.
 
 > **Checkpoint, Friday 14:00:** tasks 11 to 13; record the first video.
 
