@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { categorySchema, conditionSchema, type ExtractedItem, extractedItemSchema, PLAUSIBLE } from "./contract.ts";
-import { digitsAreInText, priceIsInText, saysNew, saysUsed, sizeIsInText, wordsAreInText } from "./grounding.ts";
+import { digitsAreInText, namesCpu, priceIsInText, saysNew, saysUsed, sizeIsInText, wordsAreInText } from "./grounding.ts";
 import type { Llm } from "./llm.ts";
-import { correctionPrompt, extractSystemPrompt, extractUserPrompt } from "./prompts/extract.ts";
+import { batchSystemPrompt, batchUserPrompt, correctionPrompt, extractSystemPrompt, extractUserPrompt } from "./prompts/extract.ts";
 import { redact } from "./redact.ts";
 
 export type Category = z.infer<typeof categorySchema>;
@@ -34,11 +34,13 @@ const modelItemSchema = z.strictObject({
 });
 type ModelItem = z.infer<typeof modelItemSchema>;
 const modelResultSchema = z.strictObject({ is_listing: z.boolean(), items: z.array(modelItemSchema).max(40) });
+const batchResultSchema = z.strictObject({ results: z.array(modelResultSchema.extend({ id: z.number().int() })) });
+
 // Gemini refuses a schema with length limits on nested lists ("too many states for serving"), so those
 // are left out of what we send. Its answer is still checked against them here.
-export const modelJsonSchema = z.toJSONSchema(modelResultSchema, {
-  override: ({ jsonSchema }) => void delete jsonSchema.maxItems,
-});
+const withoutListLimits = { override: ({ jsonSchema }: { jsonSchema: { maxItems?: number } }) => void delete jsonSchema.maxItems };
+export const modelJsonSchema = z.toJSONSchema(modelResultSchema, withoutListLimits);
+export const batchJsonSchema = z.toJSONSchema(batchResultSchema, withoutListLimits);
 
 const SPECS: Record<Category, (keyof ModelItem)[]> = {
   LAPTOP: ["cpu", "ram_gb", "storage_gb", "gpu", "screen_in"],
@@ -72,6 +74,50 @@ export async function extractPost(llm: Llm, redactedText: string, categories: Ca
   return { status: "FAILED", error: problems.slice(0, 1000) };
 }
 
+/**
+ * Asks about several posts in one request. Returns only the results that can be trusted: a post that is missing,
+ * answered twice or rejected is left out, and the caller asks about it alone with extractPost().
+ * Quota and network errors are thrown to the caller.
+ */
+export async function extractBatch(
+  llm: Llm,
+  posts: { id: number; text: string }[],
+  categories: Category[],
+  log: (message: string) => void = console.log,
+): Promise<Map<number, ExtractOutcome>> {
+  const answer = await llm.generateJson({ system: batchSystemPrompt(categories), user: batchUserPrompt(posts), schema: batchJsonSchema });
+  let results: unknown;
+  try {
+    results = JSON.parse(answer).results;
+  } catch {
+    results = null;
+  }
+  if (!Array.isArray(results)) {
+    log(`extract: unreadable answer for ${posts.length} posts, asking one by one`);
+    return new Map();
+  }
+
+  const accepted = new Map<number, ExtractOutcome>();
+  const unknown = results.filter((r) => !posts.some((p) => p.id === r?.id)).length;
+  if (unknown > 0) log(`extract: ignored ${unknown} results with an unknown id`);
+  for (const post of posts) {
+    const own = results.filter((r) => r?.id === post.id);
+    const { data } = batchResultSchema.shape.results.element.safeParse(own[0]);
+    if (own.length !== 1 || !data) continue;
+    // A spec that is not in the post's own text may come from its neighbour, so here it is a reason to ask again.
+    if (data.is_listing && data.items.some((item) => categories.includes(item.category) && hasUnstatedSpec(item, post.text))) continue;
+    // Seen with "MacBook Pro M5Pro": in a batch the chip can get lost, and with it which machine this is.
+    if (data.is_listing && data.items.some((item) => item.category === "LAPTOP" && !item.cpu) && namesCpu(post.text)) continue;
+    try {
+      const items = checkResult(data, post.text, categories);
+      accepted.set(post.id, items.length > 0 ? { status: "EXTRACTED", items } : { status: "SKIPPED" });
+    } catch (err) {
+      if (!(err instanceof InvalidOutputError)) throw err;
+    }
+  }
+  return accepted;
+}
+
 function readAnswer(answer: string, source: string, categories: Category[]): ExtractedItem[] {
   let json: unknown;
   try {
@@ -83,9 +129,13 @@ function readAnswer(answer: string, source: string, categories: Category[]): Ext
   if (!parsed.success) {
     throw new InvalidOutputError(parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("\n"));
   }
-  if (!parsed.data.is_listing) return [];
+  return checkResult(parsed.data, source, categories);
+}
 
-  const wanted = parsed.data.items.filter((item) => categories.includes(item.category));
+/** Checks one result against the text of its own post. */
+function checkResult(result: z.infer<typeof modelResultSchema>, source: string, categories: Category[]): ExtractedItem[] {
+  if (!result.is_listing) return [];
+  const wanted = result.items.filter((item) => categories.includes(item.category));
   const problems = wanted.flatMap((item, i) => findProblems(item, source).map((p) => `items.${i}.${p}`));
   if (problems.length > 0) throw new InvalidOutputError(problems.join("\n"));
   // Without a brand or a model there is no product to show or match.
@@ -115,9 +165,9 @@ function statedCondition(condition: ModelItem["condition"], source: string): Mod
   return condition;
 }
 
-function toExtractedItem(item: ModelItem, source: string): ExtractedItem {
-  // A spec the advert doesn't state becomes unknown. The listing itself is still good.
-  const checked: ModelItem = {
+/** The item with every spec the advert doesn't state set to unknown. */
+function onlyStatedSpecs(item: ModelItem, source: string): ModelItem {
+  return {
     ...item,
     ram_gb: item.ram_gb !== null && sizeIsInText(item.ram_gb, source) ? item.ram_gb : null,
     storage_gb: item.storage_gb !== null && sizeIsInText(item.storage_gb, source) ? item.storage_gb : null,
@@ -125,6 +175,16 @@ function toExtractedItem(item: ModelItem, source: string): ExtractedItem {
     gpu: item.gpu && digitsAreInText(item.gpu, source) ? item.gpu : null,
     screen_in: item.screen_in !== null && sizeIsInText(item.screen_in, source) ? item.screen_in : null,
   };
+}
+
+function hasUnstatedSpec(item: ModelItem, source: string): boolean {
+  const stated = onlyStatedSpecs(item, source);
+  return SPECS[item.category].some((k) => stated[k] !== item[k] && item[k] !== "");
+}
+
+function toExtractedItem(item: ModelItem, source: string): ExtractedItem {
+  // The listing is still good when a spec is not in the advert; only that spec is dropped.
+  const checked = onlyStatedSpecs(item, source);
   const claims = item.seller_claims.map(redact).filter((c) => c !== "");
   return extractedItemSchema.parse({
     category: item.category,

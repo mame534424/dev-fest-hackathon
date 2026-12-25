@@ -28,6 +28,10 @@ describe("settings", () => {
     expect(() => parseSettings({ ...base, lookbackDays: 0 })).toThrow(/lookbackDays/);
     expect(() => parseSettings({ ...base, lookBackDays: 3 })).toThrow(/lookBackDays/);
   });
+  it("sends one post per request unless told otherwise", () => {
+    expect(parseSettings(base).postsPerRequest).toBe(1);
+    expect(() => parseSettings({ ...base, postsPerRequest: 50 })).toThrow(/postsPerRequest/);
+  });
   it("fills in the retry settings, and rejects bad ones", () => {
     expect(parseSettings(base).retry).toMatchObject({ rounds: 3, fetchAttempts: 4, databaseAttempts: 5 });
     expect(parseSettings({ ...base, retry: { rounds: 5 } }).retry).toMatchObject({ rounds: 5, firstWaitSeconds: 30 });

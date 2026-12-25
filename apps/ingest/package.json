@@ -13,7 +13,8 @@
     "embed": "npm start -- embed",
     "search:debug": "npm start -- search",
     "pipeline": "npm start -- pipeline",
-    "watch": "npm start -- watch"
+    "watch": "npm start -- watch",
+    "compare:batch": "tsx --env-file-if-exists=.env src/compareBatch.ts"
   },
   "dependencies": {
     "@google/genai": "3.12.0",

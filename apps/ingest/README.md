@@ -25,6 +25,7 @@ npm run db:migrate                   # backend owner's migrations, on your own d
 | `lookbackDays` | How many days back to read |
 | `maxPagesPerChannel` | Safety cap; a page holds up to about 20 posts |
 | `categories` | `LAPTOP`, `PHONE`, `TV`. Posts about anything else are skipped |
+| `postsPerRequest` | Posts sent to Gemini in one request (1 to 10). Default 1. Above 1 it saves quota; a result that fails its checks is asked for again alone |
 | `retry` | How a run recovers from failures, see below |
 
 `ingest:watch` reads the channel list again on every run. Restart it after changing `scrapeEveryHours`.

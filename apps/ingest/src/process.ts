@@ -1,5 +1,5 @@
 import { type Db, inTransaction, isConnectionError } from "./db.ts";
-import { type Category, type ExtractOutcome, extractPost } from "./extract.ts";
+import { type Category, type ExtractOutcome, extractBatch, extractPost } from "./extract.ts";
 import { BadRequestError, type Llm, LlmSetupError, QuotaExhaustedError, TransientLlmError } from "./llm.ts";
 import { describeError, growingWait, realSleep, seconds, type Sleep } from "./retry.ts";
 import { type PendingPost, retireDroppedOffers, type StoreNames, saveItems } from "./save.ts";
@@ -21,6 +21,8 @@ export interface ProcessOptions {
   /** How long to wait for a per-minute limit when Gemini doesn't say. */
   cooldownMs: number;
   retry: RoundPolicy;
+  /** Posts sent to Gemini together in the first round. Default 1. */
+  postsPerRequest?: number;
   sleep?: Sleep;
   log?: (message: string) => void;
 }
@@ -46,7 +48,7 @@ const RETRY_TEMPERATURE = 0.4;
  * not tried by later runs; one that Gemini never answered stays PENDING, and is.
  */
 export async function processPending(db: Db, llm: Llm, options: ProcessOptions): Promise<ProcessSummary> {
-  const { categories, stores, delayMs, cooldownMs, retry, log = console.log } = options;
+  const { categories, stores, delayMs, cooldownMs, retry, postsPerRequest = 1, log = console.log } = options;
   const sleep = options.sleep ?? realSleep;
   const summary: ProcessSummary = {
     extracted: 0, skipped: 0, failed: 0, stillPending: 0, pendingReason: null, inserted: 0, updated: 0, retired: 0,
@@ -86,14 +88,22 @@ export async function processPending(db: Db, llm: Llm, options: ProcessOptions):
     const again: PendingPost[] = [];
     let quotaWaits = 0;
     let trouble = 0;
+    const batched = new Set<number>(); // already sent in a batch
+    let ready = new Map<number, ExtractOutcome>(); // accepted from that batch
 
     for (let i = 0; i < queue.length; ) {
       const post = queue[i]!;
       try {
         let outcome: ExtractOutcome;
         try {
+          if (postsPerRequest > 1 && round === 1 && !batched.has(post.id)) {
+            const batch = queue.slice(i, i + postsPerRequest);
+            ready = await extractBatch(llm, batch.map((p) => ({ id: p.id, text: p.text_redacted })), categories, log);
+            for (const p of batch) batched.add(p.id);
+            if (!ready.has(post.id)) await sleep(delayMs);
+          }
           // The same question at temperature 0 gives the same wrong answer, so later rounds loosen that, never the checks.
-          outcome = await extractPost(llm, post.text_redacted, categories, round === 1 ? 0 : RETRY_TEMPERATURE);
+          outcome = ready.get(post.id) ?? await extractPost(llm, post.text_redacted, categories, round === 1 ? 0 : RETRY_TEMPERATURE);
           answered = true;
         } catch (err) {
           // Gemini takes our requests but not this text. Before the first answer, the request itself is wrong.
@@ -135,7 +145,7 @@ export async function processPending(db: Db, llm: Llm, options: ProcessOptions):
         }
       }
       i += 1;
-      if (i < queue.length) await sleep(delayMs);
+      if (i < queue.length && !ready.has(queue[i]!.id)) await sleep(delayMs);
     }
     queue = again;
   }
