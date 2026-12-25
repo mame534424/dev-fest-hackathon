@@ -106,7 +106,17 @@ Do the product and listing writes for one post in one transaction. One bad post 
 
 ## Embeddings
 
-768 numbers per listing, model name in `embedding_model`. The backend embeds the user's query with the same model, so use the model in `GEMINI_EMBED_MODEL` and `EMBEDDING_DIM=768`. A failed embedding leaves the column null (search still works with SQL filters).
+768 numbers per listing, model name in `embedding_model`. The backend embeds the user's query with the same model, so use the model in `GEMINI_EMBED_MODEL` and `EMBEDDING_DIM=768`.
+
+Both sides must frame the text the same way (`src/framing.ts` here, `apps/api/src/ai/embedding.ts` in the backend):
+
+| Model | Listing text | Query text | Task type |
+|---|---|---|---|
+| `gemini-embedding-2` | `title: none \| text: <text>` | `task: search result \| query: <text>` | none, the model rejects it |
+| `gemini-embedding-001` | `<text>` | `<text>` | `RETRIEVAL_DOCUMENT` for listings, `RETRIEVAL_QUERY` for queries |
+
+If the framing changes, run `npm run embed -- --all`: the model name stays the same, so old vectors are not replaced by themselves.
+ A failed embedding leaves the column null (search still works with SQL filters).
 
 ```sql
 UPDATE listings SET embedding = $1::vector, embedding_model = $2 WHERE id = $3;  -- $1 like '[0.01,-0.2,...]'

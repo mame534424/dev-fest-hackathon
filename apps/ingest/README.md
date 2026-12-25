@@ -39,6 +39,7 @@ Posts skipped while a category was off stay skipped when you turn it on.
 | `npm run collect` | Saves new and edited posts to `raw_posts`, contacts removed |
 | `npm run extract` | Turns pending posts into products and listings |
 | `npm run embed` | Adds a vector to listings that have none |
+| `npm run embed -- --all` | Clears every vector and makes them again. If a quota stops it, `npm run embed` does the rest |
 | `npm run extract:review -- 20` | Prints posts next to their listings, for checking by hand |
 | `npm run search:debug -- "laptop for design"` | Closest listings to a sentence |
 
@@ -49,7 +50,7 @@ Every command can be run again safely.
 2. `redact.ts` removes phone numbers, handles and links. The original text is never stored.
 3. `extract.ts` asks Gemini for JSON. The answer is checked against the post: a price that is not in the text is rejected (one retry, then `FAILED`), and a spec that is not in the text becomes unknown.
 4. `normalize.ts` builds the `identity_key`; `save.ts` runs the upsert from CONTRACT.md. Listings and post status are saved in one transaction.
-5. `embed.ts` embeds a short text made from the clean fields, with no task prefix. The backend should embed the user's query with the same model, also without a prefix.
+5. `embed.ts` embeds a short text made from the clean fields, framed as a document for the model in use. The backend embeds the user's query with the same model, framed as a query. The formats are in CONTRACT.md.
 
 ## When something fails
 A run recovers by itself; nobody has to start it again or clean up. The numbers are in `retry` in `ingest.config.json`.
