@@ -23,7 +23,7 @@ For browser-only development without Telegram, set `DEV_AUTH_BYPASS=true` in `.e
 | Command | What it does |
 |---|---|
 | `npm run dev` | API and web together (`dev:api`, `dev:web` for one) |
-| `npm test` | API and ingest tests (Vitest) |
+| `npm test` | API, ingest and web tests (Vitest) |
 | `npm run typecheck` | Strict TypeScript check of the API and ingest |
 | `npm run db:seed` | Dev only: insert fake listings into your dev database |
 | `npm run ingest` | Run the ingestion entry point (`apps/ingest`) |
