@@ -123,7 +123,8 @@ export function createSearchService(deps: SearchDeps): SearchService {
 // --- SQL ------------------------------------------------------------------------------------
 
 const TIME = `'YYYY-MM-DD"T"HH24:MI:SS"Z"'`;
-const SELECT = `
+/** Columns of one listing card. Shared with the listing reader so both return the same facts. */
+export const LISTING_SELECT = `
   l.id, l.price_etb, l.price_negotiable, l.condition::text AS condition, l.location, l.warranty,
   l.availability::text AS availability,
   to_char(l.posted_at, ${TIME}) AS posted_at,
@@ -131,7 +132,7 @@ const SELECT = `
   l.seller_claims, p.category::text AS category, p.brand, p.model, p.specs,
   s.id AS store_id, s.display_name AS store_name, s.public_url AS store_url,
   r.url, r.source`;
-const FROM = `
+export const LISTING_FROM = `
   FROM listings l
   JOIN products p ON p.id = l.product_id
   JOIN raw_posts r ON r.id = l.raw_post_id
@@ -213,8 +214,8 @@ async function newestRows(sql: SqlClient, filters: SearchFilters, excludeSeed: b
   const limit = params.add(filters.limit, "int");
   const offset = params.add(filters.offset, "int");
   const rows = await sql.query<RowWithCounts>(
-    `SELECT ${SELECT}, NULL::float8 AS similarity, ${COUNTS}
-     ${FROM}
+    `SELECT ${LISTING_SELECT}, NULL::float8 AS similarity, ${COUNTS}
+     ${LISTING_FROM}
      WHERE ${conditions}
      ORDER BY l.posted_at DESC NULLS LAST, l.id DESC
      LIMIT ${limit} OFFSET ${offset}`,
@@ -231,11 +232,11 @@ async function semanticRows(sql: SqlClient, filters: SearchFilters, vector: numb
   const cap = params.add(SEMANTIC_CANDIDATE_CAP, "int");
   // Only vectors made by the same model can be compared. Others sort last but are still returned.
   const rows = await sql.query<RowWithCounts>(
-    `SELECT ${SELECT},
+    `SELECT ${LISTING_SELECT},
        CASE WHEN l.embedding IS NOT NULL AND l.embedding_model = ${m}
             THEN (1 - (l.embedding <=> ${q}))::float8 END AS similarity,
        ${COUNTS}
-     ${FROM}
+     ${LISTING_FROM}
      WHERE ${conditions}
      ORDER BY similarity DESC NULLS LAST, l.posted_at DESC NULLS LAST, l.id DESC
      LIMIT ${cap}`,
@@ -256,7 +257,7 @@ function summarise(rows: RowWithCounts[]): Rows {
 async function countMatches(sql: SqlClient, filters: SearchFilters, excludeSeed: boolean): Promise<number> {
   const params = new Params();
   const conditions = where(filters, params, filters.include_unstated_specs ? "relaxed" : "strict", excludeSeed);
-  const rows = await sql.query<{ n: number }>(`SELECT count(*)::int AS n ${FROM} WHERE ${conditions}`, params.values);
+  const rows = await sql.query<{ n: number }>(`SELECT count(*)::int AS n ${LISTING_FROM} WHERE ${conditions}`, params.values);
   return rows[0]?.n ?? 0;
 }
 
@@ -265,6 +266,6 @@ async function countHiddenBySpecUnknown(sql: SqlClient, filters: SearchFilters, 
   if (!specWanted || filters.include_unstated_specs) return 0;
   const params = new Params();
   const conditions = where(filters, params, "hidden", excludeSeed);
-  const rows = await sql.query<{ n: number }>(`SELECT count(*)::int AS n ${FROM} WHERE ${conditions}`, params.values);
+  const rows = await sql.query<{ n: number }>(`SELECT count(*)::int AS n ${LISTING_FROM} WHERE ${conditions}`, params.values);
   return rows[0]?.n ?? 0;
 }

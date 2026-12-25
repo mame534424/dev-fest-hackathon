@@ -234,11 +234,26 @@ INGEST_DELAY_MS=4000                # stay under free-tier RPM
 - **Changed from the decisions above (please confirm):** `GET /listings` also takes `q` (free text). It is public without `q`; with `q` it needs the Telegram login and is limited to 20 questions per user per minute, so the AI cost stays protected. It lets the Mini App try ranked search before the chat exists. Removing it is a two-line change.
 - **Temporary web preview (`apps/web/app/components/SearchPreview.tsx`):** a question box, category, max price, RAM, cards with freshness badges, "Show more", "Include them" for hidden listings. Task 10 replaces it.
 - **Checked:** 101 new tests, most against a real Postgres with pgvector in memory (PGlite, the project's own migrations). Against Supabase's real 106 listings, inside a transaction that was rolled back, with real Gemini query embeddings: budgets, conditions, RAM and storage counts all matched, and "gaming laptop", the Amharic "ላፕቶፕ ለጨዋታ", "business laptop for office work" under 50,000 and "Apple laptop" all put the right kind of laptop first. In headless Chrome on the local web app: 12 of 12 checks of the preview passed.
-### Task 9: `/chat` with Gemini tools (~3h)
+### Task 9: `/chat` with Gemini tools (~3h) [DONE, branch feat/api-chat]
 - **Objective:** Flow 2 working end to end through the API.
 - **Guidance:** system prompt in `prompts/chat.ts`: ask only when category/budget truly unclear, one question at a time; label general advice; never state a listing fact a tool didn't return; on no match explain and ask before widening; reply in the user's language. Tools: `search_listings` (args Zod-checked, calls Task 8), `get_listing(id)`, `present_listings({picks:[{listing_id, reason}]})` max 5. Max 3 tool calls per turn. Keep only picks from this turn's search results. Save user/assistant messages, last filters as `conversations.requirements`, a `searches` row. Last 20 messages per turn. Per-user rate limit. Quota/failure: retry once, then `{reply: fallback, suggestBrowse: true}`. Response `{conversationId, reply, cards: ListingCard[]}` with cards loaded from DB.
 - **Tests (scripted fake LLM):** vague message gets a question and no search; invented id dropped; empty search gives "not found" with no widened search; 4th tool call cut off; quota exhaustion gives fallback; user can't post to another user's conversation.
 - **Demo:** curl: "laptop for coding" → budget question; "90k" → up to 5 cards under 90,000 ETB; "cheaper ones?" continues the same conversation.
+- **Built (`apps/api/src/chat/`, `prompts/chat.ts`, `routes/chat.ts`):**
+  - `POST /chat {conversationId?, message}` returns `{conversationId, messageId, reply, cards: (ListingCard & {reason})[], suggestBrowse}`. It needs the Telegram login. Limits: 5 messages per user per minute, messages up to 1000 characters.
+  - Tools: `search_listings` (arguments checked by the same schema as `GET /listings`), `get_listing` (only for ids this conversation has seen), and `present_listings({message, picks})`, which ends the reply.
+  - Guards in code:
+    - At most 3 searches or lookups per reply; after that the model can only call `present_listings`.
+    - A later search in the same reply may not be looser than the loosest one already made (budget, RAM, storage, a dropped category, brand or condition, unstated specs). It is refused with an explanation.
+    - Picks are kept only if a search or an earlier card in this conversation returned them. At most 5, no repeats, no sold listings.
+    - Card facts are re-read from the database.
+  - Saved: the user's message first (kept even if Gemini fails), then the reply with `cards` (ids and reasons only), one `searches` row per search, and the last filters in `conversations.requirements`, in one transaction.
+  - History: the last 20 messages. Earlier cards appear to the model as "[Shown as cards: 1. id 316: Lenovo ThinkPad T480S]", and the last search's filters are added to the system prompt, so follow-ups such as "cheaper", "only Lenovo" or "the second one" work.
+  - Fallback: any Gemini failure (quota, rejected keys, timeout, a wrong model name, two empty answers) gives an honest reply in English or Amharic with `suggestBrowse: true`, never a 500. A bug of ours still fails loudly.
+  - `toolChoice` was added to the LLM layer (`auto`, `none`, or `{only: [...]}`).
+  - `npm run chat -- "message" [--conversation N] [--user ID] [--api live]` talks to the assistant locally, or through a deployed API.
+- **Decisions:** blocking looser searches within one reply in code (not only in the prompt); the model may turn on "include unstated specs" only after the user agreed; 5 messages per user per minute; `q` stays on `GET /listings`.
+- **Checked:** 81 new tests (scripted fake Gemini, real in-memory Postgres); breaking 6 guards on purpose made tests fail each time. Live with real Gemini (`gemini-3.5-flash-lite`) and the database the deployed app uses (448 listings): 19 of 19 scenario checks passed after three prompt fixes found by the live run (it asked two questions at once; it answered in Amharic to English; it widened "around 60k" to 55,000-65,000). See AI_LOG.md.
 
 ### Task 10: Chat UI with cards, and Browse tab (~3h)
 - **Objective:** a first-time user completes the journey in Telegram.

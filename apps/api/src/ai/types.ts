@@ -46,10 +46,17 @@ export type ChatMessage =
   /** Our answers to the tool calls of the previous model turn. */
   | { role: "tool"; results: ToolResult[] };
 
+/**
+ * Which tools the model may call in this step.
+ * auto: it decides (default). none: text only. { only: [...] }: it must call one of these.
+ */
+export type ToolChoice = "auto" | "none" | { only: string[] };
+
 export interface ChatInput {
   system?: string;
   messages: ChatMessage[];
   tools?: ToolDeclaration[];
+  toolChoice?: ToolChoice;
   /** Overrides GEMINI_CHAT_MODEL. */
   model?: string;
   temperature?: number;

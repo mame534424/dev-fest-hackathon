@@ -1,4 +1,11 @@
-import { type Content, GoogleGenAI, type GenerateContentResponse, type Part } from "@google/genai";
+import {
+  type Content,
+  type FunctionCallingConfig,
+  FunctionCallingConfigMode,
+  GoogleGenAI,
+  type GenerateContentResponse,
+  type Part,
+} from "@google/genai";
 import { classifyError } from "./classifyError.ts";
 import { frameText, normalize, taskTypeFor } from "./embedding.ts";
 import {
@@ -17,6 +24,7 @@ import type {
   Logger,
   StructuredInput,
   ToolCall,
+  ToolChoice,
 } from "./types.ts";
 
 /** The part of the SDK we use. Tests pass a fake with the same shape. */
@@ -135,6 +143,9 @@ export class GeminiProvider implements LLMProvider {
                   },
                 ],
               }
+            : {}),
+          ...(tools.length > 0 && input.toolChoice && input.toolChoice !== "auto"
+            ? { toolConfig: { functionCallingConfig: toFunctionCallingConfig(input.toolChoice, tools.map((t) => t.name)) } }
             : {}),
           httpOptions: { timeout: this.requestTimeoutMs },
         },
@@ -339,6 +350,15 @@ function toContents(messages: ChatMessage[]): Content[] {
       }
     }
   });
+}
+
+function toFunctionCallingConfig(choice: Exclude<ToolChoice, "auto">, declared: string[]): FunctionCallingConfig {
+  if (choice === "none") return { mode: FunctionCallingConfigMode.NONE };
+  const unknown = choice.only.filter((name) => !declared.includes(name));
+  if (choice.only.length === 0 || unknown.length > 0) {
+    throw new LLMRequestError(`toolChoice names tools that are not declared: ${unknown.join(", ") || "(none given)"}`);
+  }
+  return { mode: FunctionCallingConfigMode.ANY, allowedFunctionNames: choice.only };
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
