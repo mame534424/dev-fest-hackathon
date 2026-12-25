@@ -154,7 +154,7 @@ For model-specific questions, use search grounding. Show source links and label 
 |---|---|---|
 | GET | /health | No |
 | GET | /me | Yes |
-| GET | /listings | No |
+| GET | /listings | No (filters only); Yes with `q` (free-text question, 20 per user per minute) |
 | POST | /chat | Yes |
 | POST | /compare | Yes |
 | GET | /history, /history/:id | Yes |

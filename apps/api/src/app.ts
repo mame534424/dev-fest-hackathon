@@ -4,7 +4,9 @@ import type { Config } from "./config.ts";
 import type { UserStore } from "./db/userStore.ts";
 import { requireTelegramUser } from "./middleware/requireTelegramUser.ts";
 import { healthRouter } from "./routes/health.ts";
+import { createListingsRouter } from "./routes/listings.ts";
 import { createMeRouter } from "./routes/me.ts";
+import type { SearchService } from "./search/searchListings.ts";
 
 export interface AppDeps {
   config: Pick<
@@ -12,6 +14,8 @@ export interface AppDeps {
     "BOT_TOKEN" | "DEV_AUTH_BYPASS" | "INIT_DATA_MAX_AGE_SEC" | "WEB_ORIGINS" | "NODE_ENV"
   >;
   userStore: UserStore;
+  /** Runs the listing search behind GET /listings. */
+  search: SearchService;
   /** Handles POST /telegram/webhook. Only set when BOT_MODE=webhook. */
   telegramWebhook?: RequestHandler;
 }
@@ -19,7 +23,7 @@ export interface AppDeps {
 // Builds the Express app without starting a server or touching the database,
 // so tests can use it directly with supertest.
 export function createApp(deps: AppDeps): Express {
-  const { config, userStore, telegramWebhook } = deps;
+  const { config, userStore, search, telegramWebhook } = deps;
   const app = express();
   app.disable("x-powered-by");
 
@@ -42,6 +46,7 @@ export function createApp(deps: AppDeps): Express {
 
   app.use(healthRouter);
   app.use(createMeRouter(auth));
+  app.use(createListingsRouter({ search, auth }));
   if (telegramWebhook) app.post("/telegram/webhook", telegramWebhook);
 
   app.use((_req, res) => {

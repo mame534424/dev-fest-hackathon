@@ -22,6 +22,7 @@
     "db:check": "npm run db:check -w apps/api",
     "llm:ping": "npm run llm:ping -w apps/api --",
     "llm:models": "npm run llm:models -w apps/api --",
+    "search": "npm run search -w apps/api --",
     "db:seed": "npm run db:seed -w apps/api",
     "collect": "npm run collect -w apps/ingest",
     "extract": "npm run extract -w apps/ingest",
