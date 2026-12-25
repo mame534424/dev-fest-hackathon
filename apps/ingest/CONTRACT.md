@@ -51,7 +51,7 @@ One offer of a product. Always set `seller_key`.
 | price_etb | integer ETB, or null if the post has no price. A null price never matches a budget search |
 | price_negotiable | true for "negotiable". Then price may be null |
 | condition | `NEW`, `USED`, `REFURBISHED`, `UNKNOWN`. Set to `NEW` or `USED` only when the post says so. `UNKNOWN` is the usual case (100 of the first 106 listings), so the backend treats it as "not stated", never as a mismatch |
-| availability | `ACTIVE` when seen in a post; `SOLD` only if the post itself says sold, also when it was edited to say so; `UNAVAILABLE` when an edited post no longer offers the item; a missing post proves nothing |
+| availability | `ACTIVE` when seen in a post; `SOLD` only if the post itself says sold, also when it was edited to say so, or the channel answered it with a short "sold" reply; `UNAVAILABLE` when an edited post no longer offers the item; a missing post proves nothing |
 | price_history | JSON list `[{"price_etb": 45000, "seen_at": "<time>"}]` of earlier prices of this listing, or null. Added when the same seller's price changes |
 | posted_at | the post date, or null. The backend labels freshness from it |
 | seller_claims | JSON of what the seller says ("battery 90%", "like new"). Kept apart from facts |

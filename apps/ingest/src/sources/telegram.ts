@@ -1,5 +1,6 @@
 import * as cheerio from "cheerio";
 import type { CollectedPost, Collector } from "../contract.ts";
+import { saysSold } from "../grounding.ts";
 import { describeError, realSleep, seconds, type Sleep } from "../retry.ts";
 import { telegramSellerKey } from "../sellerKey.ts";
 import { fetchPage, PermanentFetchError } from "./http.ts";
@@ -12,12 +13,17 @@ export interface TelegramPage {
   oldestId: number | null;
   /** Date of the oldest post on the page. */
   oldestDate: Date | null;
+  /** IDs of posts the channel answered with just "sold". */
+  soldIds: string[];
 }
+
+const SOLD_REPLY_MAX = 40; // "ሁሉም ተሽጠዋል", not a new advert that quotes an old one
+export const SOLD_LINE = "SOLD (the shop's reply to this post)";
 
 export function parseTelegramPage(html: string, channel: string): TelegramPage {
   const $ = cheerio.load(html);
   $("br").replaceWith("\n");
-  const page: TelegramPage = { posts: [], oldestId: null, oldestDate: null };
+  const page: TelegramPage = { posts: [], oldestId: null, oldestDate: null, soldIds: [] };
 
   $(".tgme_widget_message[data-post]").each((_i, element) => {
     const message = $(element);
@@ -36,6 +42,9 @@ export function parseTelegramPage(html: string, channel: string): TelegramPage {
     // A quoted post uses .js-message_reply_text and is not this seller's offer.
     const text = message.find(".js-message_text").first().text().trim();
     if (!/\p{L}/u.test(text)) return; // photo only, or just emoji
+
+    const [, repliedTo] = /\/(\d+)(?:\?|$)/.exec(message.find("a.tgme_widget_message_reply").attr("href") ?? "") ?? [];
+    if (repliedTo && text.length <= SOLD_REPLY_MAX && saysSold(text)) page.soldIds.push(repliedTo);
 
     page.posts.push({
       source: "telegram",
@@ -73,6 +82,8 @@ const DAY_MS = 86_400_000;
 interface Progress {
   channel: string;
   found: Map<string, CollectedPost>;
+  /** Posts the shop marked as sold in a reply. */
+  sold: Set<string>;
   newestSeen: Date | null;
   before: number | null;
   pages: number;
@@ -99,7 +110,7 @@ export class TelegramCollector implements Collector {
   async collect(): Promise<CollectedPost[]> {
     const { channels, delayMs, secondTryMs, lookbackDays, sleep, log } = this.#options;
     const all = channels.map((channel): Progress => ({
-      channel, found: new Map(), newestSeen: null, before: null, pages: 0, problem: null,
+      channel, found: new Map(), sold: new Set(), newestSeen: null, before: null, pages: 0, problem: null,
     }));
     for (const [i, progress] of all.entries()) {
       if (i > 0) await sleep(delayMs);
@@ -124,7 +135,9 @@ export class TelegramCollector implements Collector {
       const stopped = problem ? ` (incomplete: ${problem.message})` : "";
       log(`telegram ${channel}: ${found.size} posts from the last ${lookbackDays} days${newest}${stopped}`);
     }
-    return all.flatMap((p) => [...p.found.values()]);
+    // The reply doesn't name the product, so the advert itself carries the news. It then counts as edited.
+    return all.flatMap(({ found, sold }) =>
+      [...found.values()].map((post) => (sold.has(post.sourceAdId!) ? { ...post, text: `${post.text}\n${SOLD_LINE}` } : post)));
   }
 
   /** Pages back until lookbackDays. On an error the progress keeps what was read. */
@@ -138,6 +151,7 @@ export class TelegramCollector implements Collector {
         if (!first) await sleep(delayMs);
         const page = parseTelegramPage(await this.#fetchPage(channel, progress.before), channel);
         progress.pages += 1;
+        for (const id of page.soldIds) progress.sold.add(id);
         for (const post of page.posts) {
           if (post.postedAt && (!progress.newestSeen || post.postedAt > progress.newestSeen)) progress.newestSeen = post.postedAt;
           if (!post.postedAt || post.postedAt >= cutoff) found.set(post.url, post);

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { parseTelegramPage, TelegramCollector } from "./telegram.ts";
+import { parseTelegramPage, SOLD_LINE, TelegramCollector } from "./telegram.ts";
 
 const fixture = readFileSync(new URL("../../fixtures/telegram-page.html", import.meta.url), "utf8");
 
@@ -25,7 +25,7 @@ describe("parseTelegramPage", () => {
   });
   it("reports the oldest post for paging, and nothing for an empty page", () => {
     expect(page).toMatchObject({ oldestId: 101, oldestDate: new Date("2026-12-20T10:00:00Z") });
-    expect(parseTelegramPage("<html></html>", "x_shop")).toEqual({ posts: [], oldestId: null, oldestDate: null });
+    expect(parseTelegramPage("<html></html>", "x_shop")).toEqual({ posts: [], oldestId: null, oldestDate: null, soldIds: [] });
   });
 });
 
@@ -56,6 +56,18 @@ function setup(responses: Record<string, string | number | (() => Response)>, op
 const ids = async (c: TelegramCollector) => (await c.collect()).map((p) => Number(p.sourceAdId)).sort((a, b) => a - b);
 
 describe("TelegramCollector", () => {
+  it("marks the advert a short sold reply answers, also on an older page", async () => {
+    const reply = (id: number, to: number, text: string) => post("shop_a", id, 1)
+      .replace('<div class="tgme_widget_message_text', `<a class="tgme_widget_message_reply" href="https://t.me/shop_a/${to}"></a>$&`)
+      .replace(`Laptop ${id}`, text);
+    const t = setup({
+      shop_a: reply(33, 21, "ተሽጣል") + reply(32, 22, "SOLD, but a new Galaxy A55 is here for 49,000 birr") + reply(31, 23, "thanks"),
+      "shop_a?before=31": post("shop_a", 23, 2) + post("shop_a", 22, 2) + post("shop_a", 21, 2) + post("shop_a", 20, 40),
+    });
+    const texts = Object.fromEntries((await t.collector.collect()).map((p) => [p.sourceAdId, p.text]));
+    expect(texts["21"]).toBe(`Laptop 21\n${SOLD_LINE}`);
+    expect([texts["22"], texts["23"]]).toEqual(["Laptop 22", "Laptop 23"]);
+  });
   it("pages back until the look-back limit, waiting between requests", async () => {
     const t = setup({
       shop_a: post("shop_a", 30, 1) + post("shop_a", 31, 0),
