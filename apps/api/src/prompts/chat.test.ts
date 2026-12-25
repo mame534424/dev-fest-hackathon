@@ -15,6 +15,8 @@ describe("buildChatSystemPrompt", () => {
   it("tells the model the script of the latest message", () => {
     expect(buildChatSystemPrompt({ latestMessage: "I need a laptop" })).toMatch(/Latin letters: reply in English/);
     expect(buildChatSystemPrompt({ latestMessage: "ላፕቶፕ እፈልጋለሁ" })).toMatch(/Amharic \(Ethiopic\) script: reply in Amharic script/);
+    // Latin-letter Amharic gets an Ethiopic reply: Latin-letter replies were garbled in the Task 12 eval.
+    expect(buildChatSystemPrompt({ latestMessage: "laptop efelgalehu" })).toMatch(/then reply in Amharic in Ethiopic script/);
   });
 
   it("adds the last search's filters for follow-ups, and nothing for an empty one", () => {

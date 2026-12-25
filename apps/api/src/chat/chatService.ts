@@ -7,6 +7,7 @@ import type { ListingReader } from "../search/listingReader.ts";
 import type { SearchService } from "../search/searchListings.ts";
 import type { ChatStore, SavedSearch, StoredCard, StoredMessage } from "./chatStore.ts";
 import { findLooseningAgainstAll } from "./guards.ts";
+import { removeStrayWords, strayWords } from "./strayLetters.ts";
 import {
   describeIssues,
   dropNulls,
@@ -217,11 +218,14 @@ async function runTurn(input: TurnInput): Promise<TurnOutcome> {
   let lookups = 0;
   let invalidOutputRetried = false;
   let emptyPicksQuestioned = false;
+  /** Set after a text-only answer that followed a successful search: the next call must finish with present_listings. */
+  let mustPresent = false;
+  let strayLettersQuestioned = false;
   /** Listings returned by searches in THIS reply (not earlier ones). */
   let foundThisTurn = 0;
 
   for (let step = 0; step < MAX_MODEL_STEPS; step++) {
-    const toolChoice: ToolChoice = lookups >= MAX_LOOKUPS ? { only: ["present_listings"] } : "auto";
+    const toolChoice: ToolChoice = lookups >= MAX_LOOKUPS || mustPresent ? { only: ["present_listings"] } : "auto";
 
     let out;
     try {
@@ -242,7 +246,24 @@ async function runTurn(input: TurnInput): Promise<TurnOutcome> {
     // Text only: the model is asking a question or giving advice. That ends the reply.
     if (out.toolCalls.length === 0) {
       const text = out.text.trim();
-      if (text) return { kind: "answer", message: text, picks: [], searches: saved };
+      // After a search that found listings, plain text shows no cards, yet it often says "here are
+      // some laptops" (Task 12 eval). Ask once more, allowing only present_listings; empty picks
+      // are then accepted as the model's choice (e.g. a real follow-up question).
+      if (text && foundThisTurn > 0 && !mustPresent) {
+        mustPresent = true;
+        emptyPicksQuestioned = true;
+        logger.warn("Chat: text-only answer after a search that found listings; asking for present_listings.");
+        continue;
+      }
+      const stray = strayWords(text);
+      if (text && stray.length > 0 && !strayLettersQuestioned) {
+        strayLettersQuestioned = true;
+        logger.warn(`Chat: reply has ${stray.length} word(s) with letters of another script; asking for a rewrite.`);
+        messages.push({ role: "model", text });
+        messages.push({ role: "user", text: rewriteRequest(stray) });
+        continue;
+      }
+      if (text) return { kind: "answer", message: clean(text, logger), picks: [], searches: saved };
       continue;
     }
 
@@ -272,7 +293,17 @@ async function runTurn(input: TurnInput): Promise<TurnOutcome> {
           });
           continue;
         }
-        final = { message: parsed.data.message.trim(), picks };
+        const stray = strayWords(`${parsed.data.message} ${picks.map((p) => p.reason).join(" ")}`);
+        if (stray.length > 0 && !strayLettersQuestioned) {
+          strayLettersQuestioned = true;
+          logger.warn(`Chat: final answer has ${stray.length} word(s) with letters of another script; asking for a rewrite.`);
+          respond({ error: `Not shown: ${rewriteRequest(stray)}`, what_to_do: "Call present_listings again with the same picks." });
+          continue;
+        }
+        final = {
+          message: clean(parsed.data.message.trim(), logger),
+          picks: picks.map((p) => ({ ...p, reason: clean(p.reason, logger) || p.reason })),
+        };
         continue;
       }
 
@@ -304,6 +335,18 @@ async function runTurn(input: TurnInput): Promise<TurnOutcome> {
 
   logger.warn(`Chat: no final answer after ${MAX_MODEL_STEPS} model steps.`);
   return { kind: "gave_up", searches: saved };
+}
+
+/** Asks for the same answer again, quoting the broken words so the model sees what to fix. */
+function rewriteRequest(words: string[]): string {
+  return `These words contain letters of another script: ${words.map((w) => `"${w}"`).join(", ")}. Write the same reply again with each of them replaced by a correct Amharic word in Ethiopic letters (brand names and units may stay in Latin letters).`;
+}
+
+/** After the one rewrite: drop any word that still has a stray letter (strayLetters.ts). */
+function clean(text: string, logger: Logger): string {
+  if (strayWords(text).length === 0) return text;
+  logger.warn("Chat: removed word(s) with letters of another script from the reply.");
+  return removeStrayWords(text);
 }
 
 /** Picks the model may show: known ids only, no repeats, at most MAX_PICKS, reasons trimmed. */

@@ -141,11 +141,69 @@ describe("search, then cards", () => {
     expect((t.toolResultsBefore(1)[0]!.result as { error?: string }).error).toBeUndefined();
   });
 
-  it("accepts a reply with text only after searching (e.g. a follow-up question)", async () => {
-    const t = chatWith([call("search_listings", { category: "laptop" }), say("Do you prefer HP or Dell?")]);
+  it("after a search that found listings, a text-only answer is asked again with only present_listings allowed", async () => {
+    const t = chatWith([
+      call("search_listings", { category: "laptop" }),
+      say("ከዚህ በታች ላፕቶፖችን አቅርቤያለሁ።"),
+      present("ከዚህ በታች ላፕቶፖችን አቅርቤያለሁ።", [{ listing_id: id["hp"]!, reason: "16 GB RAM" }]),
+    ]);
+    const reply = await t.chat({ userId: alice, message: "ላፕቶፕ" });
+    expect(t.inputs[2]!.toolChoice).toEqual({ only: ["present_listings"] });
+    expect(reply.cards.map((c) => c.id)).toEqual([id["hp"]]);
+  });
+
+  it("accepts a follow-up question after searching, as present_listings with empty picks, without asking a third time", async () => {
+    const t = chatWith([
+      call("search_listings", { category: "laptop" }),
+      say("Do you prefer HP or Dell?"),
+      present("Do you prefer HP or Dell?", []),
+    ]);
     const reply = await t.chat({ userId: alice, message: "a laptop" });
     expect(reply).toMatchObject({ reply: "Do you prefer HP or Dell?", cards: [] });
+    expect(t.stepsUsed()).toBe(3);
     expect(await searchesOf(reply.conversationId)).toHaveLength(1);
+  });
+
+  it("asks once for a rewrite when the final answer has a letter of another script, then shows it", async () => {
+    const t = chatWith([
+      call("search_listings", { category: "laptop" }),
+      present("ከተกำหนด በጀትዎ በታች ያሉ ላፕቶፖች።", [{ listing_id: id["hp"]!, reason: "16 GB RAM" }]),
+      present("ከበጀትዎ በታች ያሉ ላፕቶፖች።", [{ listing_id: id["hp"]!, reason: "16 GB RAM" }]),
+    ]);
+    const reply = await t.chat({ userId: alice, message: "ላፕቶፕ" });
+    expect((t.toolResultsBefore(2)[0]!.result as { error: string }).error).toMatch(/letters of another script/);
+    expect(reply).toMatchObject({ reply: "ከበጀትዎ በታች ያሉ ላፕቶፖች።" });
+    expect(reply.cards.map((c) => c.id)).toEqual([id["hp"]]);
+  });
+
+  it("removes a word that is still broken after the rewrite, also from a card's reason", async () => {
+    const t = chatWith([
+      call("search_listings", { category: "laptop" }),
+      present("ላፕቶፖች።", [{ listing_id: id["hp"]!, reason: "በ11ኛ ትውልድ ፕሮሰሰር የተجهز ነው።" }]),
+      present("ላፕቶፖች።", [{ listing_id: id["hp"]!, reason: "በ11ኛ ትውልድ ፕሮሰሰር የተجهز ነው።" }]),
+    ]);
+    const reply = await t.chat({ userId: alice, message: "ላፕቶፕ" });
+    expect((t.toolResultsBefore(2)[0]!.result as { error: string }).error).toMatch(/"የተجهز"/);
+    expect(reply.cards[0]!.reason).toBe("በ11ኛ ትውልድ ፕሮሰሰር ነው።");
+    expect(t.stepsUsed()).toBe(3);
+  });
+
+  it("asks once for a rewrite of a text-only answer with a stray letter, and accepts the second answer as it is", async () => {
+    const t = chatWith([say("የላፕቶፕዎን የബጀት መጠን ይንገሩኝ?"), say("የበጀትዎ መጠን ስንት ነው? ബജ")]);
+    const reply = await t.chat({ userId: alice, message: "ላፕቶፕ እፈልጋለሁ" });
+    const rewrite = t.inputs[1]!.messages.at(-1) as { role: string; text: string };
+    expect(rewrite).toMatchObject({ role: "user" });
+    expect(rewrite.text).toMatch(/"የബጀት"/);
+    // The second answer is accepted, without the word that is still broken.
+    expect(reply.reply).toBe("የበጀትዎ መጠን ስንት ነው?");
+    expect(t.stepsUsed()).toBe(2);
+  });
+
+  it("accepts text only after a search that found nothing", async () => {
+    const t = chatWith([call("search_listings", { category: "laptop", budget_max: 1 }), say("Nothing under 1 birr. Raise the budget?")]);
+    const reply = await t.chat({ userId: alice, message: "laptop under 1 birr" });
+    expect(reply).toMatchObject({ reply: "Nothing under 1 birr. Raise the budget?", cards: [] });
+    expect(t.stepsUsed()).toBe(2);
   });
 });
 

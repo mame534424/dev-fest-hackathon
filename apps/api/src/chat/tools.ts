@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ToolDeclaration } from "../ai/types.ts";
+import { hasEthiopicScript } from "../prompts/chat.ts";
 import { type SearchFilters, searchFiltersSchema } from "../search/filters.ts";
 import type { ListingCard } from "../search/listingCard.ts";
 import type { SearchResult } from "../search/searchListings.ts";
@@ -33,7 +34,14 @@ export const searchListingsArgs = z.object({
     .describe("Only if the user insists. Listings that do not state a condition are still included."),
   min_ram_gb: z.number().min(0).optional().describe("Least RAM in GB the user accepts."),
   min_storage_gb: z.number().min(0).optional().describe("Least storage in GB the user accepts. 1 TB = 1024."),
-  brand: z.string().min(1).max(40).optional().describe("Only if the user asked for one brand, e.g. 'HP'."),
+  brand: z
+    .string()
+    .min(1)
+    .max(40)
+    // Listings store brands in Latin letters; "ሌኖቮ" would silently match nothing.
+    .refine((b) => !hasEthiopicScript(b), "Write the brand in Latin letters as the listings do, e.g. 'Lenovo' for ሌኖቮ, 'HP' for ኤችፒ.")
+    .optional()
+    .describe("Only if the user asked for one brand, in Latin letters, e.g. 'HP' or 'Lenovo' (also when they wrote it in Amharic)."),
   query: z
     .string()
     .min(1)
