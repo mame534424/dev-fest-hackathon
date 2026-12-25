@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { llmShape } from "./ai/llmConfig.ts";
 
 // Every environment variable the API reads is declared here and checked once at startup.
 // Later tasks add their variables to this schema and to .env.example.
@@ -34,6 +35,9 @@ const envSchema = z
       .string()
       .regex(/^[A-Za-z0-9_-]{16,256}$/, "must be 16-256 characters: letters, digits, _ or -")
       .optional(),
+
+    // --- Gemini (Task 3): keys, models, embedding size. Optional until a feature needs them. ---
+    ...llmShape,
   })
   .superRefine((env, ctx) => {
     const fail = (path: string, message: string) =>

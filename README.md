@@ -29,6 +29,8 @@ For browser-only development without Telegram, set `DEV_AUTH_BYPASS=true` in `.e
 | `npm run ingest` | Run the ingestion entry point (`apps/ingest`) |
 | `npm run build` | Production build of both apps |
 | `npm run db:migrate` / `db:status` / `db:check` | Apply migrations / show status / verify tables |
+| `npm run llm:models` | List the Gemini models your keys can call (fill in `GEMINI_*_MODEL`) |
+| `npm run llm:ping` | Check Gemini works. `-- --full` also tests JSON, tools and embeddings; `-- --demo-bad-key` shows key rotation |
 | `npm run bot:webhook` | Register the Telegram webhook for the deployed API (`-- delete` removes it) |
 
 Change the schema by editing `apps/api/prisma/schema.prisma`, then create a new migration folder (never edit an applied one).
@@ -65,3 +67,11 @@ Import the repo, set **Root Directory** to `apps/web`, and add `NEXT_PUBLIC_API_
 Open your bot in Telegram, send `/start`, tap the button (or the menu button). The page shows "Hi, <your first name>". Opened in a normal browser it shows "Open this app from Telegram."
 
 For local testing inside Telegram you need public HTTPS URLs for the web app and the API (for example `cloudflared tunnel --url http://localhost:3000`), then set `MINI_APP_URL`, `WEB_ORIGIN` and `NEXT_PUBLIC_API_URL` to those and use `BOT_MODE=polling`.
+
+## Gemini (AI)
+
+All model calls go through `apps/api/src/ai/` (`GeminiProvider`). Set `GEMINI_CHAT_KEYS` and `GEMINI_INGEST_KEYS` (comma-separated) in `.env`, then run `npm run llm:models` to pick the model names and `npm run llm:ping -- --full` to check everything. `.env.example` explains every setting.
+
+- Keys rotate automatically: a key that hits its quota rests (60 s, doubling) and the call moves to the next key. Free-tier quota is per Google project, so create each key in a different project.
+- To change a key, edit the variable (locally, or on Render) and restart the API.
+- If every key is out of quota the provider throws `QuotaExhaustedError`; the chat (Task 9) turns that into a "try browsing" reply.
