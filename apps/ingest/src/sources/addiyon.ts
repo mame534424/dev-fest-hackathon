@@ -28,16 +28,20 @@ export function parseCategoryPage(html: string): AddiyonCard[] {
     cards.set(path, {
       path,
       title: card.attr("aria-label")!.replace("Open listing:", "").trim(),
-      price: birr(card.find("p").text()),
+      price: birr($, card.find("p")),
       postedAt: Number.isNaN(date.getTime()) ? null : date,
     });
   });
   return [...cards.values()];
 }
 
-function birr(text: string): number | null {
-  const found = /(\d[\d,]*)\s*Birr/.exec(text);
-  return found ? Number(found[1]!.replaceAll(",", "")) : null;
+/** The price stands in a <p> of its own. Joined with its neighbours, "Core i5" and "60,000 Birr" would read as 560,000. */
+function birr($: cheerio.CheerioAPI, paragraphs: ReturnType<cheerio.CheerioAPI>): number | null {
+  for (const p of paragraphs.get()) {
+    const found = /^(\d[\d,]*)\s*Birr\b/.exec($(p).text().trim());
+    if (found) return Number(found[1]!.replaceAll(",", ""));
+  }
+  return null;
 }
 
 /** The advert without the seller's name, which is never read. */
@@ -47,7 +51,7 @@ export function parseListingPage(html: string, path: string, salt: string): Coll
   const top = title.closest("section");
   if (title.length === 0) return null;
   // Only this advert's part of the page: related adverts further down have prices too.
-  const price = birr(top.find("p").text());
+  const price = birr($, top.find("p"));
   const date = new Date(top.find("time").attr("datetime") ?? "");
   const section = (heading: string) => $("h2").filter((_i, h) => $(h).text().trim() === heading).first().parent();
 

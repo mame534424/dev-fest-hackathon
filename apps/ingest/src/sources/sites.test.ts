@@ -85,6 +85,7 @@ describe("Addiyon", () => {
       [`https://addiyon.com${item(2)}`, "Laptop 2\nPrice: 55,000 ETB"],
     ];
     expect((await collector(t, saved, 3).collect()).map((p) => p.sourceAdId)).toEqual([uuid(2), uuid(3)]);
+    expect(t.requested).not.toContain(item(1));
   });
 
   it("stops asking when the site refuses, and keeps what it has", async () => {
