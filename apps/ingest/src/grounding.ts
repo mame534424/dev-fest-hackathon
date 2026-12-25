@@ -52,3 +52,8 @@ export function saysUsed(text: string): boolean {
 export function saysNew(text: string): boolean {
   return /\bnew\b|\bsealed\b|አዲስ|\baddis\b|\badis\b/iu.test(text.replace(/new\s+arrivals?/giu, ""));
 }
+
+/** True when the text names a laptop processor: "i5", "Ryzen 7", "Ultra 7", "M5Pro". */
+export function namesCpu(text: string): boolean {
+  return /\bi[3579]\b|\bryzen\b|\bultra\s?[579]\b|\bm[1-9]\s?(?:pro|max|ultra)?\b/iu.test(text);
+}

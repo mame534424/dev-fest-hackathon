@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { categorySchema, conditionSchema, type ExtractedItem, extractedItemSchema, PLAUSIBLE } from "./contract.ts";
-import { digitsAreInText, priceIsInText, saysNew, saysUsed, sizeIsInText, wordsAreInText } from "./grounding.ts";
+import { digitsAreInText, namesCpu, priceIsInText, saysNew, saysUsed, sizeIsInText, wordsAreInText } from "./grounding.ts";
 import type { Llm } from "./llm.ts";
 import { batchSystemPrompt, batchUserPrompt, correctionPrompt, extractSystemPrompt, extractUserPrompt } from "./prompts/extract.ts";
 import { redact } from "./redact.ts";
@@ -106,6 +106,8 @@ export async function extractBatch(
     if (own.length !== 1 || !data) continue;
     // A spec that is not in the post's own text may come from its neighbour, so here it is a reason to ask again.
     if (data.is_listing && data.items.some((item) => categories.includes(item.category) && hasUnstatedSpec(item, post.text))) continue;
+    // Seen with "MacBook Pro M5Pro": in a batch the chip can get lost, and with it which machine this is.
+    if (data.is_listing && data.items.some((item) => item.category === "LAPTOP" && !item.cpu) && namesCpu(post.text)) continue;
     try {
       const items = checkResult(data, post.text, categories);
       accepted.set(post.id, items.length > 0 ? { status: "EXTRACTED", items } : { status: "SKIPPED" });
