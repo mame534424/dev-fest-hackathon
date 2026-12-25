@@ -16,8 +16,7 @@
     "databaseFirstWaitSeconds": 2
   },
   "sites": {
-    "addiyon": { "maxListings": 200 },
-    "foyat": { "maxPages": 10 }
+    "addiyon": { "maxListings": 200 }
   },
   "telegram": {
     "channels": [

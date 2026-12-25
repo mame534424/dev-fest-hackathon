@@ -6,6 +6,7 @@ import { formatPrice, joinLines, maybeLaptop, type SiteOptions, SiteReader } fro
 
 // foyat.com, a classifieds site. Its list pages are open, but each advert's own page asks visitors to prove
 // they are human. We leave those alone and use only what the list says: name, price and area.
+// Off in ingest.config.json: a site that blocks automated reading is left alone unless it agrees.
 
 const ORIGIN = "https://foyat.com";
 const LIST = "/ethiopia/laptops"; // adverts of the last 7 days

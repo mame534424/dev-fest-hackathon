@@ -1,6 +1,6 @@
 # apps/ingest: scraping and ingestion (TypeScript)
 
-Reads public Telegram shop channels and two classifieds sites, cleans the posts and writes listings to the database. The backend reads what this writes. Column rules: [CONTRACT.md](./CONTRACT.md).
+Reads public Telegram shop channels and the classifieds site Addiyon, cleans the posts and writes listings to the database. The backend reads what this writes. Column rules: [CONTRACT.md](./CONTRACT.md).
 
 ## Setup
 ```bash
@@ -22,7 +22,7 @@ npm run db:migrate                   # backend owner's migrations, on your own d
 |---|---|
 | `telegram.channels` | Public channels. `username` can be a name, `@name` or `https://t.me/name`. Set `storeName` only when the channel clearly is a business, else `null` |
 | `sites.addiyon` | addiyon.com. `maxListings`: newest laptops looked at in one run. Each new one is a page to read and a post for Gemini |
-| `sites.foyat` | foyat.com. `maxPages`: list pages to read, about 24 laptops each |
+| `sites.foyat` | foyat.com, off: see "Websites". `maxPages`: list pages to read, about 24 laptops each |
 | `sites.dagicomputers` | dagicomputers.com, off: see "Websites". `telegramChannel`: the shop's own channel |
 | `scrapeEveryHours` | Time between scrapes for `npm run ingest:watch` (0.25 to 168) |
 | `lookbackDays` | How many days back to read |
@@ -61,7 +61,7 @@ Every command can be run again safely.
 | Site | What is read | Limits |
 |---|---|---|
 | Addiyon | The newest laptops of the category, then each new advert's page: price, specs, condition, area, date. An advert is read again only when its price in the list changed | An advert that is taken down stays as it was |
-| Foyat | The list pages only: name, price, area. The adverts' own pages have a bot check, so they are not read | No date, seller or specs beyond the name |
+| Foyat | The list pages only: name, price, area. The adverts' own pages have a bot check, so they are not read | Switched off. Its `robots.txt` bans many AI crawlers and its adverts have a bot check, so we leave the site alone unless it agrees |
 | Dagi Computers | Product pages changed inside `lookbackDays` | Switched off. The site answered our reader with a bot check on 25 December. The same shop's Telegram channel is read instead. To switch it on, add `"dagicomputers": { "telegramChannel": "dagilaptop" }` to `sites`, with the shop's agreement |
 
 Jiji and Engocha also use a bot check and are not read. Seller names, profile links and phone numbers are never stored.
