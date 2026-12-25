@@ -106,7 +106,7 @@ describe("search, then cards", () => {
   });
 
   it("sends the search results back to the model with its call id, without seller identities", async () => {
-    const t = chatWith([call("search_listings", { category: "laptop", budget_max: 50000 }, { id: "c1" }), present("ok", [])]);
+    const t = chatWith([call("search_listings", { category: "laptop", budget_max: 50000 }, { id: "c1" }), present("ok", []), present("ok", [])]);
     await t.chat({ userId: alice, message: "laptop under 50k" });
 
     const [result] = t.toolResultsBefore(1);
@@ -135,7 +135,7 @@ describe("search, then cards", () => {
   it("treats null arguments from the model as not given", async () => {
     const t = chatWith([
       call("search_listings", { category: "laptop", budget_max: 50000, brand: null, min_ram_gb: null }),
-      present("ok", []),
+      present("ok", []), present("ok", []),
     ]);
     await t.chat({ userId: alice, message: "x" });
     expect((t.toolResultsBefore(1)[0]!.result as { error?: string }).error).toBeUndefined();
@@ -187,6 +187,52 @@ describe("cards the model is not allowed to show", () => {
   });
 });
 
+describe("a reply that shows nothing although the search found listings", () => {
+  it("asks the model once more, and shows the cards it then picks", async () => {
+    const t = chatWith([
+      call("search_listings", { category: "laptop", budget_max: 60000 }),
+      present("ከዚህ በታች ላፕቶፖችን አቅርቤያለሁ።", []),
+      present("ከዚህ በታች ላፕቶፖችን አቅርቤያለሁ።", [{ listing_id: id["hp"]!, reason: "16 GB RAM" }]),
+    ]);
+    const reply = await t.chat({ userId: alice, message: "ላፕቶፕ፣ 60,000 ብር" });
+    const nudge = t.toolResultsBefore(2)[0]!.result as { error: string; what_to_do: string };
+    expect(nudge.error).toMatch(/picks is empty.*returned \d+ listing/);
+    expect(reply.cards.map((c) => c.id)).toEqual([id["hp"]]);
+  });
+
+  it("accepts a second empty answer: none fits", async () => {
+    const t = chatWith([
+      call("search_listings", { category: "laptop", budget_max: 60000 }),
+      present("ok", []),
+      present("None of these fits a gaming need.", []),
+    ]);
+    const reply = await t.chat({ userId: alice, message: "gaming laptop 60k" });
+    expect(reply).toMatchObject({ reply: "None of these fits a gaming need.", cards: [] });
+    expect(t.stepsUsed()).toBe(3);
+  });
+
+  it("also asks when every pick was dropped as unknown", async () => {
+    const t = chatWith([
+      call("search_listings", { category: "laptop", budget_max: 60000 }),
+      present("Here:", [{ listing_id: 999_999, reason: "made up" }]),
+      present("Here:", [{ listing_id: id["dell"]!, reason: "real" }]),
+    ]);
+    const reply = await t.chat({ userId: alice, message: "laptop 60k" });
+    expect((t.toolResultsBefore(2)[0]!.result as { error: string }).error).toMatch(/not in the results/);
+    expect(reply.cards.map((c) => c.id)).toEqual([id["dell"]]);
+  });
+
+  it("does not ask when the search found nothing, or when there was no search this reply", async () => {
+    const empty = chatWith([call("search_listings", { category: "laptop", budget_max: 1 }), present("Nothing under 1 birr.", [])]);
+    expect((await empty.chat({ userId: alice, message: "laptop under 1 birr" })).reply).toBe("Nothing under 1 birr.");
+    expect(empty.stepsUsed()).toBe(2);
+
+    const noSearch = chatWith([present("What budget?", [])]);
+    expect((await noSearch.chat({ userId: alice, message: "laptop" })).reply).toBe("What budget?");
+    expect(noSearch.stepsUsed()).toBe(1);
+  });
+});
+
 describe("never loosening a limit by itself", () => {
   it("an empty search gives 'not found' and a wider search in the same reply is refused", async () => {
     const t = chatWith([
@@ -217,7 +263,7 @@ describe("never loosening a limit by itself", () => {
         { name: "search_listings", args: { category: "laptop", budget_max: 50000, min_ram_gb: 16 } }, // stricter: allowed
         { name: "search_listings", args: { category: "laptop", min_ram_gb: 16, budget_max: 60000, include_unstated_specs: true } },
       ),
-      present("ok", []),
+      present("ok", []), present("ok", []),
     ]);
     await t.chat({ userId: alice, message: "16gb laptop under 60k" });
     const [stricter, unstated] = t.toolResultsBefore(2).map((r) => r.result as { error?: string; loosened?: string[] });
@@ -289,7 +335,7 @@ describe("bad tool calls", () => {
     const t = chatWith([
       call("search_listings", { category: "fridge", budget_max: -5 }),
       call("search_listings", { category: "laptop" }),
-      present("ok", []),
+      present("ok", []), present("ok", []),
     ]);
     await t.chat({ userId: alice, message: "x" });
     const bad = t.toolResultsBefore(1)[0]!.result as { error: string; problems: string[] };
@@ -315,7 +361,7 @@ describe("bad tool calls", () => {
       call("get_listing", { listing_id: id["mac"]! }),
       call("search_listings", { brand: "apple" }),
       call("get_listing", { listing_id: id["mac"]! }),
-      present("ok", []),
+      present("ok", []), present("ok", []),
     ]);
     await t.chat({ userId: alice, message: "x" });
     expect((t.toolResultsBefore(1)[0]!.result as { error: string }).error).toMatch(/has not appeared/);
