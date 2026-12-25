@@ -50,7 +50,7 @@ function collect(db: Db): Promise<CollectSummary> {
     }),
     ...(dagicomputers ? [new DagiComputersCollector({ ...site, ...dagicomputers })] : []),
     ...(foyat ? [new FoyatCollector({ ...site, ...foyat })] : []),
-    ...(addiyon ? [new AddiyonCollector({ ...site, ...addiyon, savedTexts: () => savedTexts(db, "addiyon") })] : []),
+    ...(addiyon ? [new AddiyonCollector({ ...site, ...addiyon, categories: settings.categories, savedTexts: () => savedTexts(db, "addiyon") })] : []),
   ]);
 }
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { AddiyonCollector, parseListingPage } from "./addiyon.ts";
 import { DagiComputersCollector, parseProductPage } from "./dagicomputers.ts";
 import { FoyatCollector } from "./foyat.ts";
-import { maybeLaptop } from "./site.ts";
+import { maybeLaptop, maybePhone } from "./site.ts";
 
 const now = new Date("2026-12-25T00:00:00Z");
 const daysAgo = (days: number) => new Date(now.getTime() - days * 86_400_000).toISOString();
@@ -38,6 +38,14 @@ it("maybeLaptop drops accessories and very low prices", () => {
   expect(maybeLaptop("Laptop battery", 3_000)).toBe(false);
 });
 
+it("maybePhone drops tablets, accessories and impossible prices", () => {
+  for (const title of ["Samsung Galaxy A05s 128GB", "Xiaomi 14 Ultra Camera Kit", "iPhone 13 with charger and case"]) expect(maybePhone(title, 20_000)).toBe(true);
+  for (const title of ["Samsung Galaxy Tab S9 Ultra", "Apple iPad 9th Generation", "Huawei MatePad SE 11", "AirTab U25 Pro Tablet", "30000mAh Power Bank", "iPhone 13 case"]) {
+    expect(maybePhone(title, 20_000)).toBe(false);
+  }
+  expect(maybePhone("Tecno Spark 30C", 19_500_000)).toBe(false);
+});
+
 const uuid = (n: number) => `00000000-0000-0000-0000-${String(n).padStart(12, "0")}`;
 const card = (n: number, price: string, age: number, title = `Laptop ${n}`) => `
   <a href="/listing/laptop-${uuid(n)}"><img></a>
@@ -53,7 +61,7 @@ const advert = (n: number, price: string) => `
 describe("Addiyon", () => {
   const item = (n: number) => `/listing/laptop-${uuid(n)}`;
   const collector = (t: ReturnType<typeof site>, saved: [string, string][] = [], maxListings = 200) =>
-    new AddiyonCollector({ ...t.options, maxListings, savedTexts: async () => new Map(saved) });
+    new AddiyonCollector({ categories: ["LAPTOP"], ...t.options, maxListings, savedTexts: async () => new Map(saved) });
 
   it("reads an advert without the seller's name, link or ID", () => {
     const post = parseListingPage(advert(1, "60,000"), item(1), salt)!;
@@ -72,6 +80,20 @@ describe("Addiyon", () => {
     expect((await collector(t).collect()).map((p) => p.sourceAdId)).toEqual([uuid(1)]);
     expect(t.requested).toEqual(["/robots.txt", "/computers-laptops", "/computers-laptops?page=2", item(1)]);
     expect(t.waits).toEqual([4000, 4000, 4000]);
+  });
+
+  it("reads the phone category only when phones are switched on, with a limit of its own", async () => {
+    const t = site({
+      "/computers-laptops": card(1, "60,000", 1) + card(2, "60,000", 1),
+      "/phones-tablets": card(3, "30,000", 1, "Galaxy A16") + card(4, "90,000", 1, "Galaxy Tab S9") + card(5, "31,000", 1, "Galaxy A17"),
+      [item(1)]: advert(1, "60,000"),
+      [item(3)]: advert(3, "30,000"),
+    });
+    const both = new AddiyonCollector({ ...t.options, categories: ["LAPTOP", "PHONE"], maxListings: 1, savedTexts: async () => new Map() });
+    expect((await both.collect()).map((p) => p.sourceAdId)).toEqual([uuid(1), uuid(3)]);
+    t.requested.length = 0;
+    await collector(t, [], 1).collect();
+    expect(t.requested).not.toContain("/phones-tablets");
   });
 
   it("reads only new adverts and ones with a new price", async () => {

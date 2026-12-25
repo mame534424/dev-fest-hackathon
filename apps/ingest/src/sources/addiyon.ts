@@ -1,13 +1,17 @@
 import * as cheerio from "cheerio";
-import type { CollectedPost, Collector } from "../contract.ts";
+import type { CollectedPost, Collector, ExtractedItem } from "../contract.ts";
 import { describeError } from "../retry.ts";
 import { hashedSellerKey } from "../sellerKey.ts";
-import { formatPrice, joinLines, maybeLaptop, readItems, type SiteOptions, SiteReader, tidy } from "./site.ts";
+import { formatPrice, joinLines, maybeLaptop, maybePhone, readItems, type SiteOptions, SiteReader, tidy } from "./site.ts";
 
 // addiyon.com, a classifieds site. The category page lists the newest adverts first; each advert has its own page.
 
 const ORIGIN = "https://addiyon.com";
-const CATEGORY = "/computers-laptops";
+const LISTS: Partial<Record<ExtractedItem["category"], { path: string; name: string; maybe: (title: string, price: number | null) => boolean }>> = {
+  LAPTOP: { path: "/computers-laptops", name: "laptops", maybe: maybeLaptop },
+  PHONE: { path: "/phones-tablets", name: "phones", maybe: maybePhone },
+};
+type List = NonNullable<(typeof LISTS)["LAPTOP"]>;
 const MAX_PAGES = 20; // safety cap, a page holds 48 adverts
 
 export interface AddiyonCard {
@@ -83,7 +87,8 @@ export function parseListingPage(html: string, path: string, salt: string): Coll
 }
 
 export interface AddiyonOptions extends SiteOptions {
-  /** Newest adverts looked at in one run. */
+  categories: readonly ExtractedItem["category"][];
+  /** Newest adverts of each category looked at in one run. */
   maxListings: number;
   sellerKeySalt: string;
   /** Texts saved by earlier runs, by url. An advert is read again only when its price changed. */
@@ -100,24 +105,34 @@ export class AddiyonCollector implements Collector {
   }
 
   async collect(): Promise<CollectedPost[]> {
-    const { sellerKeySalt, savedTexts } = this.#options;
+    const { categories, savedTexts } = this.#options;
     const reader = new SiteReader(ORIGIN, this.#options);
     this.incomplete = [];
-    const { cards, problem: listProblem } = await this.#newestCards(reader);
     const saved = await savedTexts();
+    const all: CollectedPost[] = [];
+    for (const category of new Set(categories)) {
+      const list = LISTS[category];
+      if (list) all.push(...await this.#collectList(reader, list, saved));
+    }
+    return all;
+  }
+
+  async #collectList(reader: SiteReader, list: List, saved: ReadonlyMap<string, string>): Promise<CollectedPost[]> {
+    const { sellerKeySalt } = this.#options;
+    const { cards, problem: listProblem } = await this.#newestCards(reader, list);
     const toRead = cards.filter((card) => {
       const text = saved.get(ORIGIN + card.path);
       return text === undefined || (card.price !== null && !text.split("\n").includes(formatPrice(card.price)));
     });
     const { items, problem } = await readItems(reader, toRead.map((c) => c.path), (html, path) => parseListingPage(html, path, sellerKeySalt));
-    if (listProblem ?? problem) this.incomplete.push(this.source);
-    reader.log(`addiyon: ${cards.length} recent laptops listed, ${cards.length - toRead.length} already saved, ${items.length} read` +
+    if ((listProblem ?? problem) && !this.incomplete.includes(this.source)) this.incomplete.push(this.source);
+    reader.log(`addiyon: ${cards.length} recent ${list.name} listed, ${cards.length - toRead.length} already saved, ${items.length} read` +
       (listProblem ?? problem ? ` (incomplete: ${listProblem ?? problem})` : ""));
     return items;
   }
 
-  /** Pages through the category until maxListings laptops or lookbackDays. */
-  async #newestCards(reader: SiteReader): Promise<{ cards: AddiyonCard[]; problem: string | null }> {
+  /** Pages through the category until maxListings products or lookbackDays. */
+  async #newestCards(reader: SiteReader, list: List): Promise<{ cards: AddiyonCard[]; problem: string | null }> {
     const { maxListings } = this.#options;
     const cards = new Map<string, AddiyonCard>();
     const seen = new Set<string>();
@@ -125,7 +140,7 @@ export class AddiyonCollector implements Collector {
     for (let page = 1; page <= MAX_PAGES && cards.size < maxListings; page += 1) {
       let found: AddiyonCard[];
       try {
-        found = parseCategoryPage(await reader.get(page === 1 ? CATEGORY : `${CATEGORY}?page=${page}`));
+        found = parseCategoryPage(await reader.get(page === 1 ? list.path : `${list.path}?page=${page}`));
       } catch (err) {
         return done(describeError(err));
       }
@@ -135,7 +150,7 @@ export class AddiyonCollector implements Collector {
       for (const card of fresh) {
         seen.add(card.path);
         const inTime = card.postedAt === null || card.postedAt >= reader.cutoff;
-        if (inTime && maybeLaptop(card.title, card.price)) cards.set(card.path, card);
+        if (inTime && list.maybe(card.title, card.price)) cards.set(card.path, card);
       }
       if (fresh.every((c) => c.postedAt !== null && c.postedAt < reader.cutoff)) break;
     }

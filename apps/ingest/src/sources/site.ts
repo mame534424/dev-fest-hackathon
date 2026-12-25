@@ -1,3 +1,4 @@
+import { PLAUSIBLE } from "../contract.ts";
 import { realSleep, type Sleep } from "../retry.ts";
 import { fetchPage, PermanentFetchError } from "./http.ts";
 import { type IsAllowed, parseRobots } from "./robots.ts";
@@ -71,6 +72,13 @@ export class SiteReader {
 export function maybeLaptop(title: string, price: number | null): boolean {
   if (price !== null && price < 5000) return false;
   return !/\b(monitor|charger|adapter|mouse|stand|desktop|all[- ]in[- ]one|printer|router|toner|projector|hard ?disk|flash|cooler|ram for|bag)\b/i.test(title);
+}
+
+/** The phone category also holds tablets and accessories, and prices typed with three zeros too many. */
+export function maybePhone(title: string, price: number | null): boolean {
+  const { min, max } = PLAUSIBLE.priceEtb.PHONE;
+  if (price !== null && (price < min || price > max)) return false;
+  return !/\b(tab|tablet|\w*tab|ipad|\w*pad|power ?bank|charger|adapter|cable|case|cover|protector|earbuds|\w*buds|airpods|headphones?|headset|speaker|smart ?watch|watch|sim card|holder)\b/i.test(title.replace(/\bwith\b.*/i, "")); // "iPhone 13 with charger" is a phone
 }
 
 /** A site that starts refusing item pages is left alone after this many in a row. */
