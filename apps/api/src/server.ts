@@ -7,6 +7,7 @@ import { createPrismaClient } from "./db/client.ts";
 import { createChatStore } from "./chat/chatStore.ts";
 import { createChatService } from "./chat/chatService.ts";
 import { createHistoryService } from "./chat/historyService.ts";
+import { createIngestRunner } from "./ingest/ingestRunner.ts";
 import { createPrismaDatabase, createPrismaSql } from "./db/sql.ts";
 import { createPrismaUserStore } from "./db/userStore.ts";
 import { createListingReader } from "./search/listingReader.ts";
@@ -53,9 +54,12 @@ const chat = createChatService({
   cards: listingReader,
 });
 const history = createHistoryService({ store: chatStore, cards: listingReader });
+// Scheduled ingestion (Task 14.1): only when INGEST_SECRET is set.
+const ingestRunner = config.INGEST_SECRET ? createIngestRunner({ timeoutMs: config.INGEST_TIMEOUT_MIN * 60_000 }) : undefined;
 
 const app = createApp({
   config,
+  ingest: ingestRunner && config.INGEST_SECRET ? { runner: ingestRunner, secret: config.INGEST_SECRET } : undefined,
   userStore: createPrismaUserStore(prisma),
   search,
   chat,
@@ -94,6 +98,7 @@ if (bot && config.MINI_APP_URL) {
 // Render stops instances with SIGTERM.
 async function shutdown(signal: string) {
   console.log(`${signal} received, shutting down.`);
+  ingestRunner?.stop();
   server.close();
   if (bot && config.BOT_MODE === "polling") await bot.stop();
   await prisma.$disconnect();

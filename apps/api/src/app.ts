@@ -10,6 +10,8 @@ import { createChatRouter } from "./routes/chat.ts";
 import { createHistoryRouter } from "./routes/history.ts";
 import { createListingsRouter } from "./routes/listings.ts";
 import { createMeRouter } from "./routes/me.ts";
+import { createInternalIngestRouter } from "./routes/internalIngest.ts";
+import type { IngestRunner } from "./ingest/ingestRunner.ts";
 import type { SearchService } from "./search/searchListings.ts";
 
 export interface AppDeps {
@@ -26,12 +28,14 @@ export interface AppDeps {
   history: HistoryService;
   /** Handles POST /telegram/webhook. Only set when BOT_MODE=webhook. */
   telegramWebhook?: RequestHandler;
+  /** Runs ingestion for POST /internal/ingest. The routes exist only with this and INGEST_SECRET. */
+  ingest?: { runner: IngestRunner; secret: string };
 }
 
 // Builds the Express app without starting a server or touching the database,
 // so tests can use it directly with supertest.
 export function createApp(deps: AppDeps): Express {
-  const { config, userStore, search, chat, history, telegramWebhook } = deps;
+  const { config, userStore, search, chat, history, telegramWebhook, ingest } = deps;
   const app = express();
   app.disable("x-powered-by");
 
@@ -58,6 +62,7 @@ export function createApp(deps: AppDeps): Express {
   app.use(createChatRouter({ chat, auth }));
   app.use(createHistoryRouter({ history, auth }));
   if (telegramWebhook) app.post("/telegram/webhook", telegramWebhook);
+  if (ingest) app.use(createInternalIngestRouter({ ingest: ingest.runner, secret: ingest.secret }));
 
   app.use((_req, res) => {
     res.status(404).json({ error: "not_found" });
